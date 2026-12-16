@@ -1,7 +1,4 @@
-"""analyze_file(path) -> Report.   CLI:  python -m stubguard.analyze stub.pdf [--json]
-
-The score is a triage signal for a human reviewer, never an automatic denial.
-"""
+"""Score a pay stub. CLI: python -m stubguard.analyze stub.pdf [--json]"""
 from __future__ import annotations
 
 import argparse
@@ -17,10 +14,11 @@ from .features import build_features, vectorize
 from .forensics import run_forensics
 from .models import Finding, Report
 from .rules import run_rules
+from .verify import Registry, verify
 
 DEFAULT_MODEL = Path(__file__).resolve().parent.parent / "models" / "stubguard_model.joblib"
-WARN_FACTOR = 0.35          # a warning counts for 35% of its weight
-ML_BLEND = 0.5              # final = (1-ML_BLEND)*heuristic + ML_BLEND*ml
+WARN_FACTOR = 0.35          # warnings count at 35%
+ML_BLEND = 0.5              # weight of the ML score
 BANDS = [(70, "high"), (30, "review"), (0, "low")]
 
 
@@ -30,11 +28,16 @@ def load_model(path: Optional[str] = None):
     if not p.exists():
         return None
     import joblib
-    return joblib.load(p)
+    try:
+        return joblib.load(p)
+    except Exception as exc:          # e.g. sklearn version mismatch
+        import warnings
+        warnings.warn(f"Couldn't load the model ({exc}); scoring with rules and forensics only")
+        return None
 
 
 def heuristic_score(findings: list[Finding]) -> float:
-    """Noisy-OR: each failed check is independent evidence of tampering."""
+    """Noisy-OR over failed checks."""
     p_clean = 1.0
     for f in findings:
         if f.status == "fail":
@@ -44,12 +47,21 @@ def heuristic_score(findings: list[Finding]) -> float:
     return 1 - p_clean
 
 
+def get_registry(registry=None) -> Optional[Registry]:
+    if isinstance(registry, Registry):
+        return registry
+    p = registry or os.environ.get("STUBGUARD_REGISTRY")
+    return Registry.load(p) if p and Path(p).exists() else None
+
+
 def analyze_file(path: str | Path, model_path: Optional[str] = None, use_ml: bool = True,
-                 use_llm: bool = False) -> Report:
-    """use_llm=True: vision-LLM field extraction (any layout); forensics still run
-    on the file itself."""
+                 use_llm: bool = False, registry=None) -> Report:
+    """Run every check on a file and return a Report."""
     path = Path(path)
     stub, words = extract(path)
+    from .bank import analyze_statement, looks_like_bank_statement
+    if looks_like_bank_statement(words):
+        return analyze_statement(path, words, "ocr" if "ocr" in stub.extraction_method else "text-layer")
     if use_llm:
         from .llm_extract import llm_extract
         method = stub.extraction_method
@@ -66,7 +78,7 @@ def analyze_file(path: str | Path, model_path: Optional[str] = None, use_ml: boo
     heur = heuristic_score(findings)
 
     ml_p = None
-    # The model is trained on native-PDF features; don't apply it to OCR'd scans/photos
+    # model was trained on PDFs only
     bundle = load_model(model_path) if use_ml and stub.extraction_method.startswith(("text-layer", "vision")) \
         and path.suffix.lower() == ".pdf" else None
     if bundle is not None:
@@ -78,6 +90,20 @@ def analyze_file(path: str | Path, model_path: Optional[str] = None, use_ml: boo
                                 {"probability": ml_p, "top_signals": top}))
 
     final = heur if ml_p is None else (1 - ML_BLEND) * heur + ML_BLEND * ml_p
+
+    v = verify(stub, get_registry(registry))
+    findings.append(v)
+    if v.status == "fail":
+        final = max(final, 0.9)
+    elif v.status == "pass":
+        # confirmed at the source; still review if edited
+        edited = any(f.status == "fail" and f.category in ("math", "statutory", "ytd", "forensics")
+                     for f in findings)
+        final = max(final * 0.25, 0.30 if edited else 0.0)
+    metrics["verification"] = v.status
+    metrics["features"] = feats
+    metrics["doc_type"] = "pay_stub"
+
     score = int(round(final * 100))
     band = next(b for t, b in BANDS if score >= t)
     if metrics["coverage"] < 0.4 and band == "low":
@@ -91,7 +117,7 @@ def analyze_file(path: str | Path, model_path: Optional[str] = None, use_ml: boo
     return report
 
 
-# Which extracted value each rule is about, so a failure can be located on the page
+# value each rule refers to, for highlighting
 RULE_VALUE = {
     "math.net_equation": lambda s: s.net and s.net.current,
     "math.earnings_sum": lambda s: s.gross and s.gross.current,
@@ -102,13 +128,14 @@ RULE_VALUE = {
     "statutory.state_tax": lambda s: s.deductions.get("sit") and s.deductions["sit"].current,
     "statutory.federal_tax": lambda s: s.deductions.get("fit") and s.deductions["fit"].current,
     "ytd.periods_consistency": lambda s: s.gross and s.gross.ytd,
+    "verify.employer_records": lambda s: s.net and s.net.current,
     "ytd.net_equation": lambda s: s.net and s.net.ytd,
     "ytd.social_security_cap": lambda s: s.deductions.get("ss") and s.deductions["ss"].ytd,
 }
 
 
 def highlights(report: Report, words) -> list[dict]:
-    """Numbered boxes for the page preview; number n matches the n-th reason."""
+    """Boxes for the page preview, numbered like the reasons."""
     vis = visible_words(words)
     out = []
     for n, f in enumerate(report.flagged, start=1):
@@ -124,7 +151,7 @@ def highlights(report: Report, words) -> list[dict]:
 
 
 def _top_ml_drivers(bundle, feats: dict, k: int = 4) -> list[str]:
-    """Features that are both important to the model and 'active' on this doc."""
+    """Important model features that are active on this doc."""
     imp = bundle.get("importances") or {}
     active = [(n, imp.get(n, 0.0)) for n, v in feats.items()
               if imp.get(n, 0) > 0 and v not in (-1.0, 0.0)]
@@ -135,7 +162,10 @@ def format_report(r: Report) -> str:
     icon = {"low": "LOW", "review": "REVIEW", "high": "HIGH"}[r.risk_band]
     lines = [f"{Path(r.file).name}: risk {r.risk_score}/100 [{icon}]"]
     s = r.stub
-    if s.gross and s.net:
+    if r.metrics.get("doc_type") == "bank_statement":
+        lines.append(f"  bank statement {s.period_start} to {s.period_end}, {len(s.txns)} transactions, "
+                     f"ending balance ${s.closing or 0:,.2f}")
+    elif s.gross and s.net:
         lines.append(f"  gross ${s.gross.current or 0:,.2f}  net ${s.net.current or 0:,.2f}  "
                      f"pay date {s.pay_date}  state {s.work_state}  ({s.extraction_method})")
     for f in r.flagged:
@@ -152,9 +182,10 @@ def main(argv=None) -> int:
     ap.add_argument("--no-ml", action="store_true", help="rules + forensics only")
     ap.add_argument("--model", default=None)
     ap.add_argument("--llm", action="store_true", help="extract fields with a vision LLM (any layout)")
+    ap.add_argument("--registry", default=None, help="employer payroll records (JSON) to verify against")
     a = ap.parse_args(argv)
     for f in a.files:
-        r = analyze_file(f, a.model, use_ml=not a.no_ml, use_llm=a.llm)
+        r = analyze_file(f, a.model, use_ml=not a.no_ml, use_llm=a.llm, registry=a.registry)
         print(json.dumps(r.to_dict(), indent=2, default=str) if a.json else format_report(r))
     return 0
 
