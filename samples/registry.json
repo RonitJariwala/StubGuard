@@ -1,0 +1,101 @@
+{
+ "13-6531522": {
+  "employees": {
+   "027616": {
+    "2026-05-29": {
+     "gross": 5408.33,
+     "net": 4551.77
+    }
+   }
+  },
+  "employer": "Ironwood Manufacturing LLC"
+ },
+ "20-2116053": {
+  "employees": {
+   "057019": {
+    "2026-07-31": {
+     "gross": 3055.77,
+     "net": 1853.7
+    }
+   }
+  },
+  "employer": "Pinecrest Electric Group LLC"
+ },
+ "55-1241766": {
+  "employees": {
+   "008500": {
+    "2026-01-30": {
+     "gross": 5503.85,
+     "net": 3824.74
+    }
+   }
+  },
+  "employer": "Sunbelt Electric Co."
+ },
+ "63-6253941": {
+  "employees": {
+   "045184": {
+    "2026-04-10": {
+     "gross": 3384.38,
+     "net": 2759.23
+    }
+   }
+  },
+  "employer": "Bluegate Manufacturing Group LLC"
+ },
+ "83-2885623": {
+  "employees": {
+   "070383": {
+    "2026-12-04": {
+     "gross": 661.5,
+     "net": 516.87
+    }
+   }
+  },
+  "employer": "Harborview Electric Group LLC"
+ },
+ "83-7090110": {
+  "employees": {
+   "009119": {
+    "2026-09-11": {
+     "gross": 3813.75,
+     "net": 2547.88
+    }
+   }
+  },
+  "employer": "Summit Hospitality Corp."
+ },
+ "83-9717592": {
+  "employees": {
+   "050429": {
+    "2026-11-06": {
+     "gross": 1811.25,
+     "net": 1396.32
+    }
+   }
+  },
+  "employer": "Bluegate Staffing Group LLC"
+ },
+ "84-8599324": {
+  "employees": {
+   "086534": {
+    "2026-04-03": {
+     "gross": 3455.62,
+     "net": 2446.4
+    }
+   }
+  },
+  "employer": "Sunbelt Electric Corp."
+ },
+ "95-9399006": {
+  "employees": {
+   "004716": {
+    "2026-10-09": {
+     "gross": 2080.77,
+     "net": 1570.34
+    }
+   }
+  },
+  "employer": "Silverline Manufacturing Group LLC"
+ }
+}
