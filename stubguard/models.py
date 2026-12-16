@@ -7,7 +7,7 @@ from typing import Optional
 
 @dataclass
 class Word:
-    """One token from the text layer (or OCR), with position and style."""
+    """A word with its position and font."""
     text: str
     x0: float
     top: float
@@ -15,7 +15,7 @@ class Word:
     bottom: float
     font: str = ""
     size: float = 0.0
-    order: int = 0          # drawing order in the content stream (later = on top)
+    order: int = 0          # stream order, later = on top
     conf: float = 100.0     # OCR confidence; 100 for native text
 
     @property
@@ -37,13 +37,14 @@ class PayStub:
     employer: Optional[str] = None
     ein: Optional[str] = None
     employee: Optional[str] = None
+    employee_id: Optional[str] = None
     work_state: Optional[str] = None
     pay_frequency: Optional[str] = None      # weekly | biweekly | semimonthly | monthly
     period_start: Optional[date] = None
     period_end: Optional[date] = None
     pay_date: Optional[date] = None
     earnings: list[LineItem] = field(default_factory=list)
-    # canonical keys: fit, ss, medicare, sit, k401, health; anything else -> other:<label>
+    # fit, ss, medicare, sit, k401, health or other:<label>
     deductions: dict[str, LineItem] = field(default_factory=dict)
     gross: Optional[LineItem] = None
     total_deductions: Optional[LineItem] = None
@@ -64,9 +65,9 @@ class PayStub:
 @dataclass
 class Finding:
     check_id: str
-    category: str        # math | statutory | ytd | dates | identity | forensics | ml | extraction
+    category: str        # math, statutory, ytd, dates, identity, forensics, ml
     status: str          # fail | warn | pass | skip
-    weight: float        # 0..1, how strongly a failure indicates tampering
+    weight: float        # how strongly a failure suggests tampering
     message: str
     detail: dict = field(default_factory=dict)
 
@@ -86,8 +87,8 @@ class Report:
     def flagged(self) -> list[Finding]:
         order = {"fail": 0, "warn": 1}
         hits = [f for f in self.findings if f.status in order]
-        # model verdict last: lead with the concrete, explainable reasons
-        return sorted(hits, key=lambda f: (f.category == "ml", order[f.status], -f.weight))
+        # fails first; model verdict after concrete reasons
+        return sorted(hits, key=lambda f: (order[f.status], f.category == "ml", -f.weight))
 
     def to_dict(self) -> dict:
         return {

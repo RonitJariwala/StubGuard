@@ -1,11 +1,4 @@
-"""Turn a document into a structured PayStub.
-
-Pipeline: words (with positions) -> lines -> labelled line items + header fields.
-
-Native PDFs use the text layer (pdfplumber). Images and scanned PDFs use
-Tesseract OCR. For messy real-world layouts, see llm_extract.py, which uses a
-vision model and returns the same PayStub structure.
-"""
+"""Extract pay stub fields from PDFs and images."""
 from __future__ import annotations
 
 import csv
@@ -22,7 +15,7 @@ from .models import LineItem, PayStub, Word
 NUM_RE = re.compile(r"^\(?-?\$?\d{1,3}(?:,\d{3})*(?:\.\d+)?\)?$|^\(?-?\$?\d+(?:\.\d+)?\)?$")
 DATE_RE = r"(\d{1,2}/\d{1,2}/\d{2,4})"
 
-# Label synonyms -> canonical key. Matching is done on normalised label text.
+# label synonyms -> field key
 SUMMARY_SYNONYMS = {
     "gross": ["gross pay", "gross earnings", "total gross", "total earnings", "gross wages"],
     "net": ["net pay", "take home pay", "net amount", "net check"],
@@ -46,14 +39,12 @@ FREQ_PATTERNS = [
 ]
 
 
-# --------------------------------------------------------------------------- words
 def words_from_pdf(path: str | Path, page_no: int = 0) -> list[Word]:
     import pdfplumber
 
     with pdfplumber.open(str(path)) as pdf:
         page = pdf.pages[page_no]
-        # use_text_flow keeps content-stream order, so text drawn on top of
-        # other text (a classic edit) comes out as a separate, later word.
+        # keep stream order so overlaid text stays a separate word
         raw = page.extract_words(use_text_flow=True, keep_blank_chars=False,
                                  extra_attrs=["fontname", "size"])
     return [
@@ -68,7 +59,7 @@ def tesseract_available() -> bool:
 
 
 def words_from_image(image) -> list[Word]:
-    """OCR a PIL image with the tesseract CLI (no Python binding needed)."""
+    """OCR via the tesseract CLI."""
     if not tesseract_available():
         raise RuntimeError("Tesseract is not installed; install it or use llm_extract.py")
     buf = io.BytesIO()
@@ -88,7 +79,6 @@ def words_from_image(image) -> list[Word]:
     return words
 
 
-# --------------------------------------------------------------------------- helpers
 def parse_number(tok: str) -> Optional[float]:
     t = tok.strip()
     if not NUM_RE.match(t):
@@ -120,7 +110,7 @@ def iou(a: Word, b: Word) -> float:
 
 
 def overlapping_pairs(words: list[Word], thresh: float = 0.3) -> list[tuple[Word, Word]]:
-    """Pairs of different tokens occupying the same spot (text drawn over text)."""
+    """Pairs of different words in the same spot."""
     pairs = []
     ws = sorted(words, key=lambda w: w.top)
     for i, a in enumerate(ws):
@@ -133,11 +123,7 @@ def overlapping_pairs(words: list[Word], thresh: float = 0.3) -> list[tuple[Word
 
 
 def visible_words(words: list[Word]) -> list[Word]:
-    """Drop words that are covered by a later-drawn overlapping word.
-
-    This approximates what a human sees on screen, which is what the forger
-    wanted the caseworker to read.
-    """
+    """Drop words covered by text drawn on top of them."""
     hidden = set()
     for a, b in overlapping_pairs(words):
         hidden.add(id(a) if a.order < b.order else id(b))
@@ -184,7 +170,6 @@ def match_key(label: str, table: dict[str, list[str]]) -> Optional[str]:
     return None
 
 
-# --------------------------------------------------------------------------- parsing
 def parse_words(words: list[Word], method: str = "text-layer") -> PayStub:
     stub = PayStub(extraction_method=method)
     words = visible_words(words)
@@ -253,20 +238,23 @@ def _parse_header(stub: PayStub, line: list[Word]) -> None:
         m = re.search(r"\bemployee(?:\s+name)?\s*:\s*(.+)$", text, flags=re.I)
         if m and stub.employee is None:
             stub.employee = m.group(1).strip()
+        m = re.search(r"\b(?:employee\s+)?id\s*(?:no\.?|#)?\s*:?\s*(\d{4,})\b", text, flags=re.I)
+        if m and stub.employee_id is None:
+            stub.employee_id = m.group(1)
         m = re.search(r"\bemployer\s*:\s*(.+)$", text, flags=re.I)
         if m and stub.employer is None:
             stub.employer = m.group(1).strip()
 
 
 def extract(path: str | Path) -> tuple[PayStub, list[Word]]:
-    """Extract from a PDF (text layer, falling back to OCR) or an image."""
+    """Extract from a PDF (OCR fallback) or an image."""
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         words = words_from_pdf(path)
         if len(words) >= 15:
             return parse_words(words, "text-layer"), words
-        # Scanned PDF: rasterise then OCR
+        # scanned PDF
         import pypdfium2 as pdfium
         img = pdfium.PdfDocument(str(path))[0].render(scale=300 / 72).to_pil()
         words = words_from_image(img)
