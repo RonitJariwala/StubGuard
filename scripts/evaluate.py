@@ -1,11 +1,6 @@
-"""Evaluate rules-only, ML-only and blended scoring.
+"""Evaluate rules, ML and blended scores, incl. leave-one-forgery-type-out.
 
-    python scripts/evaluate.py --features data/features.csv --report reports/evaluation.md
-
-1. Stratified split: overall metrics, recall per forgery type, false positives
-   per genuine variant (do benign re-saves get flagged?).
-2. Leave-one-forgery-type-out: train WITHOUT one forgery family, test on it.
-   This is the honest number - real fraudsters won't use your synthetic recipes.
+Usage: python scripts/evaluate.py --features data/features.csv
 """
 from __future__ import annotations
 
@@ -45,13 +40,12 @@ def main(argv=None):
     ap.add_argument("--features", default="data/features.csv")
     ap.add_argument("--report", default="reports/evaluation.md")
     a = ap.parse_args(argv)
-    df = pd.read_csv(a.features).fillna({"variant": "", "tells": ""})
+    df = pd.read_csv(a.features).fillna({"variant": "", "tells": "", "direction": "", "verify": "skip"})
     names = feature_names()
     out = ["# StubGuard evaluation", "",
            f"Dataset: {len(df)} synthetic documents "
            f"({(df.label == 0).sum()} genuine, {(df.label == 1).sum()} forged).", ""]
 
-    # ---- 1. stratified split
     tr, te = train_test_split(df, test_size=0.3, stratify=df["kind"], random_state=1)
     S = scores(tr, te, names)
     y = te["label"].values
@@ -76,6 +70,12 @@ def main(argv=None):
         mask = ((te["label"] == 0) & (te["variant"] == v)).values
         out.append(f"| {v} | {mask.sum()} | {np.mean(b[mask] >= REVIEW):.1%} | "
                    f"{np.mean(b[mask] >= HIGH):.1%} |")
+    out += ["", "### Raised vs. lowered income (blended, score >= 30)", "",
+            "| Direction | n | Flagged for review |", "|---|---|---|"]
+    for d in ("up", "down"):
+        m = ((te.label == 1) & (te.direction == d)).values
+        if m.sum():
+            out.append(f"| {'raised' if d == 'up' else 'lowered'} | {m.sum()} | {np.mean(b[m] >= REVIEW):.1%} |")
     careful = te[(te.kind == "regen_careful")]
     if len(careful):
         m = (te.kind == "regen_careful").values
@@ -85,7 +85,6 @@ def main(argv=None):
             mm = m & (te["tells"] == t).values
             out.append(f"| {t} | {mm.sum()} | {np.mean(b[mm] >= REVIEW):.1%} |")
 
-    # ---- 2. leave-one-forgery-type-out
     out += ["", "## 2. Leave-one-forgery-type-out", "",
             "The model never sees the held-out forgery family during training. "
             "Rules+forensics don't train, so their numbers show what generalises by construction.", "",
@@ -103,11 +102,30 @@ def main(argv=None):
         out.append(f"| {kind} | {rec['rules+forensics']:.1%} | {rec['ml']:.1%} | "
                    f"{rec['blended']:.1%} | {fpr:.1%} |")
 
+    vt = te["verify"].values
+    adj = b.copy()
+    edited = te[[c for c in names if c.startswith("chk:") and not c.startswith(("chk:forensics.producer",
+                 "chk:forensics.incremental", "chk:forensics.modified"))]].eq(1.0).any(axis=1).values
+    adj[vt == "fail"] = np.maximum(adj[vt == "fail"], 0.9)
+    pm = vt == "pass"
+    adj[pm] = np.maximum(adj[pm] * 0.25, np.where(edited[pm], 0.30, 0.0))
+    cov = np.mean(vt != "skip")
+    out += ["", "## 3. With employer verification", "",
+            f"A simulated payroll data source covers {cov:.0%} of documents (employers outside it can't be "
+            "checked). Same held-out split as section 1.", "",
+            "| | Recall | False-positive rate |", "|---|---|---|",
+            f"| Without verification | {np.mean(b[y == 1] >= REVIEW):.1%} | {np.mean(b[y == 0] >= REVIEW):.1%} |",
+            f"| With verification | {np.mean(adj[y == 1] >= REVIEW):.1%} | {np.mean(adj[y == 0] >= REVIEW):.1%} |",
+            "", "| Forgery type | Without | With verification |", "|---|---|---|"]
+    for kind in sorted(te.loc[te.label == 1, "kind"].unique()):
+        m = (te["kind"] == kind).values
+        out.append(f"| {kind} | {np.mean(b[m] >= REVIEW):.1%} | {np.mean(adj[m] >= REVIEW):.1%} |")
+
     out += ["", "## Caveats", "",
             "- All documents are synthetic, from three templates. Real pay stubs vary far more; "
             "expect lower numbers on real data until you validate on it.",
             "- regen_careful forgeries with no tells are close to undetectable from the document "
-            "alone. That ceiling is the argument for verifying income at the source.",
+            "alone; employer verification is what closes that gap, but only for covered employers.",
             "- The score is for triage: route high scores to a human, never auto-deny."]
     Path(a.report).parent.mkdir(parents=True, exist_ok=True)
     Path(a.report).write_text("\n".join(out) + "\n")
