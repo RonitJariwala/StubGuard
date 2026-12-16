@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .forge import FORGERIES, make_genuine
 
-
+    
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="data/synth")
