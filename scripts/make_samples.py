@@ -1,7 +1,4 @@
-"""Write a small set of named demo documents to samples/.
-
-    python scripts/make_samples.py
-"""
+"""Write the demo documents in samples/."""
 from __future__ import annotations
 
 import random
@@ -11,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from stubguard.verify import Registry  # noqa: E402
 from synth.forge import FORGERIES, make_genuine  # noqa: E402
 
 OUT = Path(__file__).resolve().parent.parent / "samples"
@@ -22,7 +20,7 @@ def first(fn, want: dict, seed: int):
     for _ in range(400):
         pdf, meta = fn(rng, 2026, MAX_DATE)
         if all(meta.get(k) == v for k, v in want.items()):
-            return pdf
+            return pdf, meta
     raise RuntimeError(f"no sample matching {want}")
 
 
@@ -31,22 +29,74 @@ def main():
     specs = {
         "genuine_payroll_export.pdf": (make_genuine, {"variant": "payroll_export"}),
         "genuine_resaved_by_applicant.pdf": (make_genuine, {"variant": "benign_resave"}),
-        "forged_net_pay_covered_and_retyped.pdf": (FORGERIES["overlay_net"], {}),
-        "forged_pay_inflated_math_balanced.pdf": (FORGERIES["overlay_consistent"], {}),
+        "forged_net_pay_covered_and_retyped.pdf": (FORGERIES["overlay_net"], {"direction": "up"}),
+        "forged_income_lowered.pdf": (FORGERIES["overlay_consistent"], {"direction": "down"}),
+        "forged_pay_inflated_math_balanced.pdf": (FORGERIES["overlay_consistent"], {"direction": "up"}),
         "forged_edited_in_pdf_editor.pdf": (FORGERIES["clean_edit"], {"variant": "with_history"}),
         "forged_edited_then_printed.pdf": (FORGERIES["clean_edit"], {"variant": "flattened"}),
         "forged_ai_generated.pdf": (FORGERIES["regen_naive"], {}),
         "forged_careful_regeneration.pdf": (FORGERIES["regen_careful"], {"tells": "none"}),
     }
+    truths = []
     for i, (name, (fn, want)) in enumerate(specs.items()):
-        (OUT / name).write_bytes(first(fn, want, seed=100 + i))
+        pdf, meta = first(fn, want, seed=100 + i)
+        (OUT / name).write_bytes(pdf)
+        if meta.get("truth"):
+            truths.append(meta["truth"])
         print("wrote", name)
+    truths.append(make_case())
+    make_bank()
+    Registry.from_truths(truths).save(OUT / "registry.json")
+    print("wrote registry.json")
     make_scans()
 
 
+def make_case():
+    """One person's pay stub, their bank statement, and a copy with that paycheck deleted."""
+    import copy
+    from datetime import datetime, timedelta
+
+    from synth import bank
+    from synth.forge import BROWSER, PAYROLL_PRODUCER, set_meta, truth
+    from synth.payroll import random_profile, schedule, simulate
+    from synth.render import render
+
+    rng = random.Random(77)
+    prof = random_profile(rng)
+    prof.frequency, prof.pay_type, prof.hire_period = "biweekly", "salary", 1
+    sched = schedule(2026, "biweekly", prof.pay_lag_days)
+    october = [i + 1 for i, (_, _, p) in enumerate(sched) if p.month == 10]
+    stubs = [simulate(prof, 2026, n, random.Random(n)) for n in october]
+    pdf, _ = render(stubs[0], "A")
+    made = datetime.combine(stubs[0].pay_date, datetime.min.time()) - timedelta(hours=20)
+    (OUT / "case_pay_stub.pdf").write_bytes(set_meta(pdf, PAYROLL_PRODUCER["A"], PAYROLL_PRODUCER["A"], made))
+
+    checks = [(s.pay_date, s.net.current, prof.employer) for s in stubs]
+    st = bank.simulate(rng, 2026, 10, paychecks=checks, holder=prof.employee)
+    pdf, _ = bank.render(st)
+    when = datetime(2026, 11, 2, 9)
+    (OUT / "case_bank_statement.pdf").write_bytes(set_meta(pdf, bank.BANK_PRODUCER, bank.BANK_PRODUCER, when))
+    edited = copy.deepcopy(st)
+    edited.txns = [t for t in edited.txns if not (t.day == stubs[0].pay_date and "PAYROLL" in t.desc)]
+    edited.rebalance()
+    pdf, _ = bank.render(edited)
+    prod, cre = BROWSER[0]
+    (OUT / "case_bank_statement_deposit_removed.pdf").write_bytes(set_meta(pdf, prod, cre, when + timedelta(days=5)))
+    print("wrote case_pay_stub.pdf, case_bank_statement.pdf, case_bank_statement_deposit_removed.pdf")
+    return truth(stubs[0])
+
+
+def make_bank():
+    from synth import bank
+    pdf, _ = first(lambda r, y, m: bank.make_genuine(r, y, 9), {"variant": "bank_download"}, seed=300)
+    (OUT / "genuine_bank_statement.pdf").write_bytes(pdf)
+    pdf, _ = first(lambda r, y, m: bank.forge_deposit_overlay(r, y, 8), {}, seed=301)
+    (OUT / "forged_bank_deposit_lowered.pdf").write_bytes(pdf)
+    print("wrote genuine_bank_statement.pdf, forged_bank_deposit_lowered.pdf")
+
+
 def make_scans():
-    """A phone-photo-like JPEG of a genuine stub, and the same image with net pay
-    painted over and retyped (the image-editor version of the PDF edit)."""
+    """Genuine JPEG scan, plus a copy with net pay painted over."""
     import pypdfium2 as pdfium
     from PIL import Image, ImageDraw, ImageFont
 

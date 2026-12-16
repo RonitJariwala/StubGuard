@@ -1,6 +1,6 @@
-"""Train the tampering classifier on cached features and save it.
+"""Train and save the classifier.
 
-    python scripts/train.py --features data/features.csv --out models/stubguard_model.joblib
+Usage: python scripts/train.py --features data/features.csv
 """
 from __future__ import annotations
 
@@ -16,11 +16,14 @@ from sklearn.ensemble import GradientBoostingClassifier  # noqa: E402
 from sklearn.metrics import classification_report, roc_auc_score  # noqa: E402
 from sklearn.model_selection import train_test_split  # noqa: E402
 
+from stubguard import feedback  # noqa: E402
 from stubguard.features import feature_names  # noqa: E402
+
+FEEDBACK_WEIGHT = 3.0      # real decisions outweigh synthetic samples
 
 
 def make_model() -> GradientBoostingClassifier:
-    # Shallow trees + subsampling: we want robust rules of thumb, not memorisation
+    # shallow trees to limit overfitting
     return GradientBoostingClassifier(n_estimators=200, max_depth=3, learning_rate=0.05,
                                       subsample=0.8, random_state=0)
 
@@ -29,6 +32,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--features", default="data/features.csv")
     ap.add_argument("--out", default="models/stubguard_model.joblib")
+    ap.add_argument("--feedback", default=str(feedback.DEFAULT), help="reviewer decisions CSV")
     a = ap.parse_args(argv)
 
     df = pd.read_csv(a.features)
@@ -40,7 +44,16 @@ def main(argv=None):
     print(f"Held-out ROC AUC: {roc_auc_score(yte, p):.4f}")
     print(classification_report(yte, p >= 0.5, target_names=["genuine", "forged"], digits=3))
 
-    final = make_model().fit(X, y)          # refit on everything for deployment
+    fb = feedback.load(a.feedback)
+    weights = None
+    if len(fb):
+        import numpy as np
+        X = np.vstack([X, fb[names].values])
+        y = np.concatenate([y, fb["label"].astype(int).values])
+        weights = np.concatenate([np.ones(len(df)), np.full(len(fb), FEEDBACK_WEIGHT)])
+        print(f"Added {len(fb)} reviewer decisions ({int(fb['label'].sum())} altered, "
+              f"{int((fb['label'] == 0).sum())} genuine)")
+    final = make_model().fit(X, y, sample_weight=weights)   # refit on all data
     imp = dict(zip(names, map(float, final.feature_importances_)))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     joblib.dump({"model": final, "features": names, "importances": imp,
