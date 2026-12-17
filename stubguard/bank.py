@@ -1,196 +1,214 @@
-"""Synthetic bank statements and forged versions."""
+"""Bank statement parsing and checks."""
 from __future__ import annotations
 
-import calendar
-import copy
-import random
-from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Optional
 
-from reportlab.lib.pagesizes import letter
+from .extract import DATE_RE, group_lines, parse_date, parse_number, split_segments, visible_words
+from .models import Finding, Word
 
-from . import people
-from .forge import (BROWSER, EDITORS, build_overlay, incremental_replace, incremental_resave,
-                    set_meta)
-from .render import Page, money
-
-BANKS = ["Harborview Community Bank", "Granite State Credit Union", "Pinecrest Savings Bank"]
-BANK_PRODUCER = "eStatement Server 6.1"
-STORES = ["FRESHMART", "QUICKSTOP FUEL", "CORNER PHARMACY", "VALUE GROCERS", "CITY TRANSIT",
-          "HOME SUPPLY CO", "BURGER BARN", "BOOK NOOK"]
-W, H = letter
+TOL = 0.015
+SUMMARY = {"opening": ("beginning balance", "opening balance", "previous balance"),
+           "deposits": ("total deposits", "deposits and credits", "total credits"),
+           "withdrawals": ("total withdrawals", "withdrawals and debits", "total debits"),
+           "closing": ("ending balance", "closing balance", "new balance")}
 
 
 @dataclass
 class Txn:
-    day: date
+    day: Optional[date]
     desc: str
-    amount: float          # deposits positive, withdrawals negative
-    balance: float = 0.0
+    withdrawal: Optional[float]
+    deposit: Optional[float]
+    balance: Optional[float]
+    boxes: dict = field(default_factory=dict)      # column -> [x0, top, x1, bottom]
 
 
 @dataclass
-class Statement:
-    bank: str
-    holder: str
-    address: str
-    account: str
-    start: date
-    end: date
-    opening: float
+class BankStatement:
+    bank: Optional[str] = None
+    holder: Optional[str] = None
+    period_start: Optional[date] = None
+    period_end: Optional[date] = None
+    opening: Optional[float] = None
+    deposits: Optional[float] = None
+    withdrawals: Optional[float] = None
+    closing: Optional[float] = None
     txns: list[Txn] = field(default_factory=list)
+    summary_boxes: dict = field(default_factory=dict)
+    extraction_method: str = "text-layer"
 
-    @property
-    def closing(self) -> float:
-        return self.txns[-1].balance if self.txns else self.opening
-
-    @property
-    def deposits(self) -> float:
-        return round(sum(t.amount for t in self.txns if t.amount > 0), 2)
-
-    @property
-    def withdrawals(self) -> float:
-        return round(-sum(t.amount for t in self.txns if t.amount < 0), 2)
-
-    def rebalance(self) -> None:
-        bal = self.opening
-        for t in self.txns:
-            bal = round(bal + t.amount, 2)
-            t.balance = bal
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        for k in ("period_start", "period_end"):
+            d[k] = d[k].isoformat() if d[k] else None
+        for t in d["txns"]:
+            t["day"] = t["day"].isoformat() if t["day"] else None
+        return d
 
 
-def simulate(rng: random.Random, year: int, month: int, paychecks: list | None = None,
-             holder: str | None = None) -> Statement:
-    """paychecks: optional [(date, amount, employer)] to match a person's pay stubs."""
-    last = calendar.monthrange(year, month)[1]
-    start, end = date(year, month, 1), date(year, month, last)
-    txns = []
-    if paychecks:
-        for day, amount, employer in paychecks:
-            txns.append(Txn(day, f"DIRECT DEP {employer.upper().replace(',', '')[:22]} PAYROLL", amount))
-    else:
-        employer = people.employer(rng).upper().replace(",", "")[:22]
-        net = round(rng.uniform(700, 2600), 2)
-        d = start
-        while d.weekday() != 4:
-            d += timedelta(days=1)
-        d += timedelta(days=7 * rng.randint(0, 1))
-        while d <= end:                                  # biweekly paychecks
-            txns.append(Txn(d, f"DIRECT DEP {employer} PAYROLL", round(net + rng.uniform(-40, 40), 2)))
-            d += timedelta(days=14)
-    txns.append(Txn(date(year, month, rng.randint(1, 3)), "ONLINE PMT RENT", -round(rng.uniform(700, 1900), 2)))
-    txns.append(Txn(date(year, month, rng.randint(5, 12)), "CITY POWER AUTOPAY", -round(rng.uniform(45, 160), 2)))
-    txns.append(Txn(date(year, month, rng.randint(13, 20)), "MOBILE WIRELESS AUTOPAY", -round(rng.uniform(35, 90), 2)))
-    for _ in range(rng.randint(8, 14)):
-        txns.append(Txn(date(year, month, rng.randint(1, last)), f"POS PURCHASE {rng.choice(STORES)}",
-                        -round(rng.uniform(4, 140), 2)))
-    for _ in range(rng.randint(0, 2)):
-        txns.append(Txn(date(year, month, rng.randint(1, last)), "ATM WITHDRAWAL", -float(rng.choice([20, 40, 60, 100]))))
-    txns.sort(key=lambda t: t.day)
-    addr, _ = people.address(rng)
-    st = Statement(rng.choice(BANKS), holder or people.person(rng), addr, f"XXXX-{rng.randint(1000, 9999)}",
-                   start, end, round(rng.uniform(300, 3500), 2), txns)
-    st.rebalance()
+def looks_like_bank_statement(words: list[Word]) -> bool:
+    text = " ".join(w.text for w in words).lower()
+    return "statement period" in text and any(k in text for k in SUMMARY["opening"] + SUMMARY["closing"])
+
+
+def _box(w: Word) -> list[float]:
+    return [round(w.x0, 1), round(w.top, 1), round(w.x1, 1), round(w.bottom, 1)]
+
+
+def parse_statement(words: list[Word], method: str = "text-layer") -> BankStatement:
+    st = BankStatement(extraction_method=method)
+    lines = group_lines(visible_words(words))
+    cols: dict[str, float] = {}
+    width = max((w.x1 for w in words), default=600)
+    tol = width * 0.025
+    if lines:
+        st.bank = " ".join(w.text for w in lines[0] if w.x0 < width * 0.5)
+    for line in lines[1:5]:                        # holder name: first left-side line without digits
+        seg = split_segments(line)[0]
+        name = " ".join(w.text for w in seg)
+        if seg[0].x0 < width * 0.3 and not re.search(r"\d", name) and 2 <= len(name.split()) <= 4:
+            st.holder = name
+            break
+
+    for line in lines:
+        text = " ".join(w.text for w in line)
+        low = text.lower()
+        m = re.search(r"statement period\s*:?\s*" + DATE_RE + r"\s*(?:-|to|through)\s*" + DATE_RE, low)
+        if m:
+            st.period_start, st.period_end = parse_date(m.group(1)), parse_date(m.group(2))
+        if {"withdrawals", "deposits", "balance"} <= {w.text.lower() for w in line}:
+            for w in line:
+                key = {"withdrawals": "wd", "deposits": "dep", "balance": "bal"}.get(w.text.lower())
+                if key:
+                    cols[key] = w.x1
+            continue
+        nums = [(w, parse_number(w.text)) for w in line if parse_number(w.text) is not None and "." in w.text]
+        for key, labels in SUMMARY.items():
+            if nums and any(low.startswith(lab) for lab in labels):
+                setattr(st, key, nums[-1][1])
+                st.summary_boxes[key] = _box(nums[-1][0])
+        if cols and nums and re.fullmatch(r"\d{1,2}/\d{1,2}", line[0].text):
+            vals = {}
+            boxes = {}
+            for w, v in nums:
+                key = min(cols, key=lambda k: abs(cols[k] - w.x1))
+                if abs(cols[key] - w.x1) <= tol:
+                    vals[key], boxes[key] = v, _box(w)
+            desc = " ".join(w.text for w in line[1:] if parse_number(w.text) is None)
+            day = None
+            if st.period_end:
+                mo, dd = map(int, line[0].text.split("/"))
+                yr = st.period_end.year if mo <= st.period_end.month or not st.period_start \
+                    else st.period_start.year
+                try:
+                    day = date(yr, mo, dd)
+                except ValueError:
+                    pass
+            st.txns.append(Txn(day, desc, vals.get("wd"), vals.get("dep"), vals.get("bal"), boxes))
     return st
 
 
-def render(st: Statement, overrides: dict | None = None):
-    pg = Page(overrides)
-    c = pg.c
-    f, fb = "Helvetica", "Helvetica-Bold"
-    fmt = lambda d: d.strftime("%m/%d/%Y")
-    pg.text(40, 750, st.bank, fb, 14)
-    pg.text(572, 750, "Account Statement", fb, 12, "right")
-    pg.text(572, 736, f"Statement Period: {fmt(st.start)} - {fmt(st.end)}", f, 8.5, "right")
-    pg.text(572, 724, f"Account: {st.account}", f, 8.5, "right")
-    pg.text(40, 728, st.holder, fb, 9.5)
-    pg.text(40, 716, st.address, f, 8.5)
+def _f(cid, status, weight, msg, **detail) -> Finding:
+    return Finding(cid, "bank", status, weight, msg, detail)
 
-    c.setFillColorRGB(0.93, 0.95, 0.97)
-    c.rect(30, 630, W - 60, 70, fill=1, stroke=0)
-    rows = [("Beginning Balance", st.opening, "sum:opening"), ("Total Deposits", st.deposits, "sum:deposits"),
-            ("Total Withdrawals", st.withdrawals, "sum:withdrawals"), ("Ending Balance", st.closing, "sum:closing")]
-    for i, (label, val, key) in enumerate(rows):
-        y = 684 - i * 15
-        pg.text(40, y, label, fb if i == 3 else f, 9)
-        pg.text(260, y, money(val), fb if i == 3 else f, 9, "right", key=key)
 
-    y = 605
-    cols = {"wd": 400, "dep": 480, "bal": 572}
-    pg.text(40, y, "Date", fb, 8.5)
-    pg.text(85, y, "Description", fb, 8.5)
-    for k, lab in (("wd", "Withdrawals"), ("dep", "Deposits"), ("bal", "Balance")):
-        pg.text(cols[k], y, lab, fb, 8.5, "right")
-    c.setLineWidth(0.5)
-    c.line(40, y - 4, 572, y - 4)
-    y -= 16
-    for i, t in enumerate(st.txns):
-        pg.text(40, y, t.day.strftime("%m/%d"), f, 8.5)
-        pg.text(85, y, t.desc, f, 8.5)
-        if t.amount < 0:
-            pg.text(cols["wd"], y, money(-t.amount), f, 8.5, "right", key=f"txn:{i}:wd")
+def run_bank_rules(st: BankStatement) -> list[Finding]:
+    out = []
+    money = lambda v: f"${v:,.2f}"
+    o, dep, wd, c = st.opening, st.deposits, st.withdrawals, st.closing
+
+    if None in (o, dep, wd, c):
+        out.append(_f("bank.summary_equation", "skip", 0.0, "Summary totals not found"))
+    elif abs(o + dep - wd - c) <= TOL:
+        out.append(_f("bank.summary_equation", "pass", 0.9, "Beginning balance + deposits - withdrawals = ending balance"))
+    else:
+        out.append(_f("bank.summary_equation", "fail", 0.9,
+                      f"{money(o)} + {money(dep)} - {money(wd)} = {money(o + dep - wd)}, but the ending "
+                      f"balance shows {money(c)}", boxes=[st.summary_boxes.get("closing")]))
+
+    txns = [t for t in st.txns if t.balance is not None]
+    if not txns or o is None:
+        out.append(_f("bank.running_balance", "skip", 0.0, "Transactions not found"))
+    else:
+        prev, broken = o, []
+        for t in txns:
+            expected = round(prev + (t.deposit or 0) - (t.withdrawal or 0), 2)
+            if abs(expected - t.balance) > TOL:
+                broken.append((t, expected))
+            prev = t.balance
+        if broken:
+            t, exp = broken[0]
+            amount_box = t.boxes.get("dep") or t.boxes.get("wd")
+            out.append(_f("bank.running_balance", "fail", 0.95,
+                          f"The running balance breaks on {t.day:%m/%d} ({t.desc[:40]}): the previous balance "
+                          f"plus this transaction is {money(exp)}, but the row shows {money(t.balance)}",
+                          rows=len(broken), boxes=[b for b in (amount_box, t.boxes.get("bal")) if b]))
         else:
-            pg.text(cols["dep"], y, money(t.amount), f, 8.5, "right", key=f"txn:{i}:dep")
-        pg.text(cols["bal"], y, money(t.balance), f, 8.5, "right", key=f"txn:{i}:bal")
-        y -= 13
-    pg.text(40, 60, "Questions about your account? Call the number on the back of your card.", f, 7.5)
-    return pg.finish()
+            out.append(_f("bank.running_balance", "pass", 0.95, f"All {len(txns)} running balances reconcile"))
+
+    if st.txns and dep is not None and wd is not None:
+        sd = round(sum(t.deposit or 0 for t in st.txns), 2)
+        sw = round(sum(t.withdrawal or 0 for t in st.txns), 2)
+        bad = []
+        if abs(sd - dep) > TOL:
+            bad.append(f"deposits add up to {money(sd)} but the total shows {money(dep)}")
+        if abs(sw - wd) > TOL:
+            bad.append(f"withdrawals add up to {money(sw)} but the total shows {money(wd)}")
+        if bad:
+            out.append(_f("bank.totals", "fail", 0.85, "Totals don't match the transactions: " + "; ".join(bad),
+                          boxes=[b for k, b in st.summary_boxes.items() if k in ("deposits", "withdrawals")]))
+        else:
+            out.append(_f("bank.totals", "pass", 0.85, "Deposit and withdrawal totals match the transactions"))
+
+    if txns and c is not None:
+        if abs(txns[-1].balance - c) <= TOL:
+            out.append(_f("bank.ending_matches_last_row", "pass", 0.8, "Ending balance matches the last transaction"))
+        else:
+            out.append(_f("bank.ending_matches_last_row", "fail", 0.8,
+                          f"The last transaction leaves {money(txns[-1].balance)}, but the ending balance is {money(c)}",
+                          boxes=[st.summary_boxes.get("closing")]))
+
+    days = [t.day for t in st.txns if t.day]
+    if days and st.period_start and st.period_end:
+        outside = [d for d in days if not st.period_start <= d <= st.period_end]
+        unsorted = any(b < a for a, b in zip(days, days[1:]))
+        if outside or unsorted:
+            why = []
+            if outside:
+                why.append(f"{len(outside)} transaction(s) fall outside the statement period")
+            if unsorted:
+                why.append("transactions are out of date order")
+            out.append(_f("bank.dates", "fail", 0.6, "Date problems: " + "; ".join(why)))
+        else:
+            out.append(_f("bank.dates", "pass", 0.6, "Transaction dates are in order and inside the period"))
+    for f in out:
+        if "boxes" in f.detail:
+            f.detail["boxes"] = [b for b in f.detail["boxes"] if b]
+    return out
 
 
-def _created(st: Statement, rng) -> datetime:
-    return datetime.combine(st.end, datetime.min.time()) + timedelta(days=rng.randint(1, 4))
+def analyze_statement(path: Path, words: list[Word], method: str = "text-layer"):
+    from .analyze import BANDS, heuristic_score, highlights
+    from .forensics import run_forensics
+    from .models import Report
 
-
-def make_genuine(rng: random.Random, year: int, month: int):
-    st = simulate(rng, year, month)
-    pdf, _ = render(st)
-    when = _created(st, rng)
-    roll = rng.random()
-    if roll < 0.6:
-        variant, pdf = "bank_download", set_meta(pdf, BANK_PRODUCER, BANK_PRODUCER, when)
-    elif roll < 0.85:
-        prod, cre = rng.choice(BROWSER)
-        variant, pdf = "browser_print", set_meta(pdf, prod, cre, when + timedelta(days=rng.randint(1, 40)))
-    else:
-        pdf = set_meta(pdf, BANK_PRODUCER, BANK_PRODUCER, when)
-        variant, pdf = "benign_resave", incremental_resave(pdf, rng.choice(EDITORS), when + timedelta(days=9))
-    return pdf, {"label": 0, "kind": "bank_genuine", "variant": variant}
-
-
-def forge_deposit_overlay(rng: random.Random, year: int, month: int):
-    """Retype one paycheck deposit without fixing the balances."""
-    st = simulate(rng, year, month)
-    pdf, pos = render(st)
-    when = _created(st, rng)
-    pdf = set_meta(pdf, BANK_PRODUCER, BANK_PRODUCER, when)
-    i = next(i for i, t in enumerate(st.txns) if "PAYROLL" in t.desc)
-    new = round(st.txns[i].amount * rng.uniform(0.45, 0.8), 2)
-    overlay = build_overlay([(pos[f"txn:{i}:dep"], money(new))], rng, match_font=rng.random() < 0.6)
-    pdf = incremental_resave(pdf, rng.choice(EDITORS), when + timedelta(days=rng.randint(2, 30)), overlay)
-    return pdf, {"label": 1, "kind": "bank_overlay", "variant": "lowered_deposit"}
-
-
-def forge_clean_edit(rng: random.Random, year: int, month: int):
-    """Lower or delete a paycheck deposit and recompute every balance, like a careful forger."""
-    st = simulate(rng, year, month)
-    pdf, _ = render(st)
-    when = _created(st, rng)
-    pdf = set_meta(pdf, BANK_PRODUCER, BANK_PRODUCER, when)
-    e = copy.deepcopy(st)
-    i = next(i for i, t in enumerate(e.txns) if "PAYROLL" in t.desc)
-    if rng.random() < 0.5:
-        e.txns.pop(i)
-        variant = "removed_deposit"
-    else:
-        e.txns[i].amount = round(e.txns[i].amount * rng.uniform(0.45, 0.8), 2)
-        variant = "lowered_deposit"
-    e.rebalance()
-    edited, _ = render(e)
-    if rng.random() < 0.5:
-        out = incremental_replace(pdf, edited, rng.choice(EDITORS), when + timedelta(days=rng.randint(2, 30)))
-        variant += "_with_history"
-    else:
-        prod, cre = rng.choice(BROWSER)
-        out = set_meta(edited, prod, cre, when + timedelta(days=rng.randint(2, 30)))
-        variant += "_flattened"
-    return out, {"label": 1, "kind": "bank_clean_edit", "variant": variant}
+    st = parse_statement(words, method)
+    findings = run_bank_rules(st)
+    f2, metrics = run_forensics(path, words, method)
+    findings += f2
+    heur = heuristic_score(findings)
+    score = int(round(heur * 100))
+    band = next(b for t, b in BANDS if score >= t)
+    if not st.txns:
+        band = "review" if band == "low" else band
+        findings.append(Finding("extraction.coverage", "extraction", "warn", 0.0,
+                                "Couldn't read the transactions; review this statement manually", {}))
+    metrics.update(doc_type="bank_statement", transactions=len(st.txns), verification="skip")
+    report = Report(str(path), score, band, findings, st, heur, None, metrics)
+    metrics["highlights"] = highlights(report, words)
+    metrics["coord_space"] = "image_pixels" if method == "ocr" else "pdf_points"
+    return report

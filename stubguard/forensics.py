@@ -1,13 +1,4 @@
-"""Document forensics: signals about HOW the file was made, not what it says.
-
-Text-layer signals (strong):   text drawn over text, white boxes over text,
-                               off-font / off-size / misaligned amounts.
-File-structure signals (weak): incremental saves, editor producers, edit dates.
-Image signals (medium):        error level analysis (ELA) around amounts.
-
-Weak signals alone never make a document high risk: people legitimately
-print, merge and re-save their pay stubs.
-"""
+"""Forensic checks: signs of how a file was made or edited."""
 from __future__ import annotations
 
 import io
@@ -37,7 +28,6 @@ def font_family(name: str) -> str:
     return name.lower().replace("mt", "").replace("ps", "").strip()
 
 
-# --------------------------------------------------------------------------- PDF file
 def _pdf_date(s: Optional[str]) -> Optional[datetime]:
     if not s:
         return None
@@ -52,8 +42,7 @@ def _pdf_date(s: Optional[str]) -> Optional[datetime]:
 
 
 def classify_producer(producer: str, creator: str) -> str:
-    """Editors usually rewrite /Producer but keep the original /Creator, so an
-    editor-like Producer wins over a payroll-like Creator."""
+    """Producer wins over Creator, since editors usually only rewrite Producer."""
     table = (("editor", C.EDITOR_MARKERS), ("wordproc", C.WORDPROC_MARKERS),
              ("payroll", C.PAYROLL_MARKERS), ("browser", C.BROWSER_MARKERS))
 
@@ -118,20 +107,23 @@ def pdf_structure(path: str | Path) -> tuple[list[Finding], dict]:
     return findings, metrics
 
 
+def previous_revision_bytes(raw: bytes) -> Optional[bytes]:
+    """First saved revision of an incrementally saved PDF, or None."""
+    ends = [m.end() for m in re.finditer(rb"%%EOF\r?\n?", raw)]
+    return raw[:ends[0]] if len(ends) >= 2 else None
+
+
 def previous_revision_diff(path: str | Path) -> Optional[dict]:
-    """PDF editors usually save incrementally: the previous version of the file is
-    still inside it. Recover it (everything up to the first %%EOF) and compare the
-    amounts it shows with the amounts shown now."""
+    """Compare amounts in the first saved revision with the current file."""
     import pdfplumber
 
     from .extract import words_from_pdf
 
-    raw = Path(path).read_bytes()
-    ends = [m.end() for m in re.finditer(rb"%%EOF\r?\n?", raw)]
-    if len(ends) < 2:
+    prev_raw = previous_revision_bytes(Path(path).read_bytes())
+    if prev_raw is None:
         return None
     try:
-        with pdfplumber.open(io.BytesIO(raw[:ends[0]])) as pdf:
+        with pdfplumber.open(io.BytesIO(prev_raw)) as pdf:
             prev = pdf.pages[0].extract_words(use_text_flow=True)
     except Exception:
         return {"recoverable": False}
@@ -140,7 +132,7 @@ def previous_revision_diff(path: str | Path) -> Optional[dict]:
     after = [w for w in visible_words(words_from_pdf(path)) if is_amt(w.text)]
     changes, unmatched_after = [], list(after)
     for b in before:
-        # same spot on the page (same row, same right edge) = same field
+        # same row and right edge = same field
         same = [a for a in unmatched_after
                 if abs(a.top - b["top"]) < 3 and abs(a.x1 - b["x1"]) < 12]
         if same:
@@ -155,7 +147,7 @@ def previous_revision_diff(path: str | Path) -> Optional[dict]:
 
 
 def white_boxes_over_text(path: str | Path, words: list[Word]) -> list[dict]:
-    """Filled white rectangles that sit on top of text - the 'cover and retype' edit."""
+    """Filled white boxes drawn over text."""
     import pdfplumber
 
     hits = []
@@ -169,7 +161,7 @@ def white_boxes_over_text(path: str | Path, words: list[Word]) -> list[dict]:
         if not vals or min(float(v) for v in vals) < 0.97:
             continue
         w, h = r["x1"] - r["x0"], r["bottom"] - r["top"]
-        if w > 300 or h > 40:      # page backgrounds / panels are not edits
+        if w > 300 or h > 40:      # skip page backgrounds
             continue
         covered = [wd.text for wd in words
                    if wd.x0 >= r["x0"] - 1 and wd.x1 <= r["x1"] + 1
@@ -180,7 +172,6 @@ def white_boxes_over_text(path: str | Path, words: list[Word]) -> list[dict]:
     return hits
 
 
-# --------------------------------------------------------------------------- text layer
 def text_layer(words: list[Word]) -> tuple[list[Finding], dict]:
     findings: list[Finding] = []
     pairs = overlapping_pairs(words)
@@ -200,7 +191,7 @@ def text_layer(words: list[Word]) -> tuple[list[Finding], dict]:
     if len(nums) < 6:
         return findings, metrics
 
-    # Font family of amounts
+    # typeface of amounts
     fam = Counter(font_family(w.font) for w in nums if w.font)
     off_font = []
     if fam:
@@ -214,7 +205,7 @@ def text_layer(words: list[Word]) -> tuple[list[Finding], dict]:
     else:
         findings.append(_f("forensics.font_mismatch", "pass", 0.75, "All amounts share one typeface"))
 
-    # Font size of amounts: a size used by only one amount is suspicious
+    # a size used by only one amount
     sizes = Counter(round(w.size, 1) for w in nums if w.size)
     odd_size = [w for w in nums if w.size and sizes[round(w.size, 1)] == 1]
     if odd_size:
@@ -225,7 +216,7 @@ def text_layer(words: list[Word]) -> tuple[list[Finding], dict]:
     else:
         findings.append(_f("forensics.size_mismatch", "pass", 0.45, "Amount font sizes are consistent"))
 
-    # Right-edge alignment: payroll software right-aligns amounts to exact columns
+    # amounts should share column edges
     cols: list[list[float]] = []
     for x in sorted(w.x1 for w in nums):
         if cols and x - cols[-1][-1] <= 1.0:
@@ -250,15 +241,8 @@ def text_layer(words: list[Word]) -> tuple[list[Finding], dict]:
     return findings, metrics
 
 
-# --------------------------------------------------------------------------- images
 def error_level_analysis(image, words: list[Word], qualities=(70, 80, 90)) -> tuple[list[Finding], dict]:
-    """ELA: re-save as JPEG and measure per-region error. Regions edited after the
-    last compression respond differently from the untouched page. Compares the ELA
-    level inside each amount's box against the other amounts, at several resave
-    qualities (the original quality is unknown).
-
-    Experimental: ELA is noisy and easily defeated by rescaling or re-scanning.
-    For production, consider a trained manipulation detector (e.g. TruFor, CAT-Net)."""
+    """Error level analysis around amounts. Experimental and easy to fool."""
     import numpy as np
     from PIL import Image, ImageChops
 
@@ -301,14 +285,18 @@ def run_forensics(path: str | Path, words: list[Word], method: str) -> tuple[lis
             ch = diff["changes"]
             metrics["revision_changed_amounts"] = len(ch)
             if ch:
-                desc = ", ".join(f"{c['before'] or '(none)'} -> {c['after'] or '(removed)'}" for c in ch[:4])
+                pairs = list(dict.fromkeys(
+                    f"{c['before']} became {c['after']}" if c["before"] and c["after"]
+                    else f"{c['after']} was added" if c["after"] else f"{c['before']} was removed"
+                    for c in ch))
                 findings.append(_f("forensics.revision_diff", "fail", 0.95,
-                                   f"An earlier saved version inside this file shows different amounts: "
-                                   f"{desc}", changes=ch, boxes=[c["box"] for c in ch if c.get("box")]))
+                                   "An earlier version saved inside this file shows different amounts: "
+                                   + "; ".join(pairs[:4]), changes=ch,
+                                   boxes=[c["box"] for c in ch if c.get("box")]))
             else:
                 findings.append(_f("forensics.revision_diff", "pass", 0.95,
                                    "Earlier saved version shows the same amounts (re-save only)"))
-                # The extra save is explained: downgrade the structural warnings
+                # content unchanged, so the re-save is harmless
                 for f in findings:
                     if f.check_id in ("forensics.incremental_updates", "forensics.modified_after_creation") \
                             and f.status == "warn":
@@ -320,8 +308,7 @@ def run_forensics(path: str | Path, words: list[Word], method: str) -> tuple[lis
             metrics.update(m)
             boxes = white_boxes_over_text(path, words)
             metrics["white_boxes"] = len(boxes)
-            # A white cell behind text is normal design; a white box behind text
-            # that ALSO has other text on top of it is a cover-and-retype edit.
+            # white box + text on top = cover and retype
             overlapped = {w.text for pair in overlapping_pairs(words) for w in pair}
             strong = [b for b in boxes if overlapped & set(b["covered_text"])]
             if strong:
