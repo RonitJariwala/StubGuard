@@ -1,0 +1,221 @@
+import { useEffect, useState } from "react";
+import { saveDecision } from "../lib/api";
+import { BANDS, CATEGORY, STATUS, money } from "../lib/format";
+import Evidence from "./Evidence";
+import ScoreMeter from "./ScoreMeter";
+
+function Reason({ doc, r, active, onHover, onPick }) {
+  const revision = r.check_id === "forensics.revision_diff" && doc.original;
+  const color = r.status === "fail" ? "var(--fail)" : "var(--warn)";
+  return (
+    <li id={`reason-${doc.id.slice(0, 8)}-${r.n}`} className={`reason${r.status === "warn" ? " weak" : ""}${active === r.n ? " on" : ""}`}
+        tabIndex={0} onMouseEnter={() => onHover(r.n)} onMouseLeave={() => onHover(null)}
+        onClick={() => onPick(r.n)} onKeyDown={(e) => e.key === "Enter" && onPick(r.n)}>
+      <span className={`badge ${r.status}`}>{r.n}</span>
+      <div>
+        <p>{r.message}</p>
+        <p className="cat">{CATEGORY[r.category] || r.category}{r.status === "warn" ? ", weak on its own" : ""}</p>
+        {r.boxes.length > 0 && (
+          <div className="crops">
+            {revision ? (
+              <>
+                <Evidence page={doc.original} boxes={doc.original.changes.filter((c) => c.box).map((c) => c.box).slice(0, 1)}
+                          color="var(--civic)" caption="First saved" />
+                <Evidence page={doc.page} boxes={r.boxes.slice(0, 1)} color={color} caption="As uploaded" />
+              </>
+            ) : (
+              <Evidence page={doc.page} boxes={r.boxes} color={color} />
+            )}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function Decision({ doc }) {
+  const [state, setState] = useState({});
+  useEffect(() => setState({}), [doc.id]);
+  const save = async (label) => {
+    setState({ busy: true });
+    try {
+      await saveDecision(doc.id, label);
+      setState({ saved: label });
+    } catch (e) {
+      setState({ error: e.message });
+    }
+  };
+  return (
+    <section className="decision">
+      <h3>Record the outcome</h3>
+      <p>Once you've confirmed with the employer, mark what this document turned out to be. Only the check
+        results are stored, never the document, and they're used the next time the model is retrained.</p>
+      {state.saved ? (
+        <div className="row">
+          <span className="saved">Marked as {state.saved}</span>
+          <button className="btn quiet small" onClick={() => setState({})}>Change</button>
+        </div>
+      ) : (
+        <div className="row">
+          <button className="btn" disabled={state.busy} onClick={() => save("altered")}>Mark as altered</button>
+          <button className="btn" disabled={state.busy} onClick={() => save("genuine")}>Mark as genuine</button>
+        </div>
+      )}
+      {state.error && <p className="error" style={{ marginTop: ".75rem" }}>{state.error}</p>}
+    </section>
+  );
+}
+
+function PayStubFields({ ex }) {
+  const line = (l) => l && [money(l.current), money(l.ytd)];
+  return (
+    <>
+      <dl className="fields">
+        <dt>Employee</dt><dd>{ex.employee || "-"}</dd>
+        <dt>Employee ID</dt><dd>{ex.employee_id || "-"}</dd>
+        <dt>Employer EIN</dt><dd>{ex.ein || "-"}</dd>
+        <dt>Work state</dt><dd>{ex.work_state || "-"}</dd>
+        <dt>Pay frequency</dt><dd>{ex.pay_frequency || "-"}</dd>
+        <dt>Pay period</dt><dd>{ex.period_start} to {ex.period_end}</dd>
+        <dt>Pay date</dt><dd>{ex.pay_date || "-"}</dd>
+      </dl>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Line</th><th className="r">This period</th><th className="r">Year to date</th></tr></thead>
+          <tbody>
+            {ex.earnings.map((e, i) => <tr key={`e${i}`}><td>{e.label}{e.hours ? ` (${e.hours} h at ${money(e.rate)})` : ""}</td><td className="r">{money(e.current)}</td><td className="r">{money(e.ytd)}</td></tr>)}
+            {ex.gross && <tr><td><strong>Gross pay</strong></td>{line(ex.gross).map((v, i) => <td key={i} className="r"><strong>{v}</strong></td>)}</tr>}
+            {Object.values(ex.deductions).map((d, i) => <tr key={`d${i}`}><td>{d.label}</td><td className="r">{money(d.current)}</td><td className="r">{money(d.ytd)}</td></tr>)}
+            {ex.total_deductions && <tr><td><strong>Total deductions</strong></td>{line(ex.total_deductions).map((v, i) => <td key={i} className="r"><strong>{v}</strong></td>)}</tr>}
+            {ex.net && <tr><td><strong>Net pay</strong></td>{line(ex.net).map((v, i) => <td key={i} className="r"><strong>{v}</strong></td>)}</tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function BankFields({ ex }) {
+  return (
+    <>
+      <dl className="fields">
+        <dt>Account holder</dt><dd>{ex.holder || "-"}</dd>
+        <dt>Statement period</dt><dd>{ex.period_start} to {ex.period_end}</dd>
+        <dt>Beginning balance</dt><dd>{money(ex.opening)}</dd>
+        <dt>Total deposits</dt><dd>{money(ex.deposits)}</dd>
+        <dt>Total withdrawals</dt><dd>{money(ex.withdrawals)}</dd>
+        <dt>Ending balance</dt><dd>{money(ex.closing)}</dd>
+      </dl>
+      <div className="table-wrap" style={{ maxHeight: 420 }}>
+        <table>
+          <thead><tr><th>Date</th><th>Description</th><th className="r">Withdrawal</th><th className="r">Deposit</th><th className="r">Balance</th></tr></thead>
+          <tbody>
+            {ex.txns.map((t, i) => (
+              <tr key={i}><td className="num">{t.day}</td><td>{t.desc}</td><td className="r">{t.withdrawal != null ? money(t.withdrawal) : ""}</td>
+                <td className="r">{t.deposit != null ? money(t.deposit) : ""}</td><td className="r">{money(t.balance)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+const ORDER = { fail: 0, warn: 1, pass: 2, skip: 3 };
+
+export default function ReportPanel({ doc, active, onHover, onPick, focus }) {
+  const [tab, setTab] = useState("reasons");
+  useEffect(() => setTab("reasons"), [doc.id]);
+  useEffect(() => {
+    if (!focus) return;
+    setTab("reasons");
+    requestAnimationFrame(() => document.getElementById(`reason-${doc.id.slice(0, 8)}-${focus.n}`)
+      ?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  }, [focus]);
+
+  const band = BANDS[doc.risk_band];
+  const strong = doc.reasons.filter((r) => r.status === "fail");
+  const weak = doc.reasons.filter((r) => r.status === "warn");
+  const counts = doc.checks.reduce((a, c) => ({ ...a, [c.status]: (a[c.status] || 0) + 1 }), {});
+  const item = (r) => <Reason key={r.n} doc={doc} r={r} active={active} onHover={onHover} onPick={onPick} />;
+
+  return (
+    <div className="report">
+      <section className={`verdict band-${doc.risk_band}`} aria-live="polite">
+        <h2>{band.title}</h2>
+        <p>{band.advice}</p>
+        <ScoreMeter score={doc.risk_score} />
+      </section>
+
+      {doc.doc_type === "pay_stub" && doc.registry_used && doc.verification === "pass" && (
+        <p className="verify pass">Gross and net pay match the employer's payroll records.</p>
+      )}
+      {doc.doc_type === "pay_stub" && doc.registry_used && doc.verification === "skip" && (
+        <p className="verify skip">This employer isn't covered by the payroll data source, so the figures couldn't be
+          confirmed at the source.</p>
+      )}
+
+      <div className="tabs" role="tablist">
+        {[["reasons", `Reasons (${doc.reasons.length})`], ["read", "What was read"], ["checks", `All checks (${doc.checks.length})`]].map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>
+        ))}
+      </div>
+
+      {tab === "reasons" && (
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "1.25rem" }}>
+          {strong.length > 0 && (
+            <section className="reason-group">
+              <h3>Strong evidence</h3>
+              <ul className="reasons">{strong.map(item)}</ul>
+            </section>
+          )}
+          {weak.length > 0 && (
+            <section className="reason-group">
+              <h3>Weak signals</h3>
+              <p>Common in genuine documents too. They matter only alongside strong evidence.</p>
+              <ul className="reasons">{weak.map(item)}</ul>
+            </section>
+          )}
+          {!doc.reasons.length && (
+            <p className="muted">Every check that could run passed. A low score isn't proof a document is genuine: a
+              carefully made fake can pass every check.</p>
+          )}
+          {doc.decision_allowed && <Decision doc={doc} />}
+        </div>
+      )}
+
+      {tab === "read" && (
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "1rem" }}>
+          {doc.doc_type === "bank_statement" ? <BankFields ex={doc.extracted} /> : <PayStubFields ex={doc.extracted} />}
+          <p className="muted" style={{ fontSize: ".875rem" }}>
+            Read from the {doc.extracted.extraction_method === "ocr" ? "photo with OCR" : "PDF's text layer"}.
+            {doc.coverage != null && ` ${Math.round(doc.coverage * 100)}% of checks had the data they needed.`}
+          </p>
+        </div>
+      )}
+
+      {tab === "checks" && (
+        <>
+          <p className="muted" style={{ fontSize: ".9rem" }}>
+            {counts.pass || 0} passed, {counts.fail || 0} failed, {counts.warn || 0} weak signals,{" "}
+            {counts.skip || 0} couldn't run for lack of data.
+          </p>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Result</th><th>Area</th><th>Detail</th></tr></thead>
+              <tbody>
+                {[...doc.checks].sort((a, b) => ORDER[a.status] - ORDER[b.status]).map((c, i) => (
+                  <tr key={i}>
+                    <td className={`status-${c.status}`} style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{STATUS[c.status]}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{CATEGORY[c.category] || c.category}</td>
+                    <td>{c.message}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
