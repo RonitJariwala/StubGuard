@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { saveDecision } from "../lib/api";
+import { useToast } from "../lib/toast";
 import { BANDS, CATEGORY, STATUS, money } from "../lib/format";
 import Evidence from "./Evidence";
 import ScoreMeter from "./ScoreMeter";
 
-function Reason({ doc, r, active, onHover, onPick }) {
+function Reason({ doc, r, active, onHover, onPick, order }) {
   const revision = r.check_id === "forensics.revision_diff" && doc.original;
-  const color = r.status === "fail" ? "var(--fail)" : "var(--warn)";
+  const color = r.status === "fail" ? "var(--mark-fail)" : "var(--mark-warn)";
   return (
-    <li id={`reason-${doc.id.slice(0, 8)}-${r.n}`} className={`reason${r.status === "warn" ? " weak" : ""}${active === r.n ? " on" : ""}`}
+    <li id={`reason-${doc.id.slice(0, 8)}-${r.n}`} style={{ "--i": order }}
+        className={`reason${r.status === "warn" ? " weak" : ""}${active === r.n ? " on" : ""}`}
         tabIndex={0} onMouseEnter={() => onHover(r.n)} onMouseLeave={() => onHover(null)}
         onClick={() => onPick(r.n)} onKeyDown={(e) => e.key === "Enter" && onPick(r.n)}>
       <span className={`badge ${r.status}`}>{r.n}</span>
@@ -20,7 +22,7 @@ function Reason({ doc, r, active, onHover, onPick }) {
             {revision ? (
               <>
                 <Evidence page={doc.original} boxes={doc.original.changes.filter((c) => c.box).map((c) => c.box).slice(0, 1)}
-                          color="var(--civic)" caption="First saved" />
+                          color="var(--mark-orig)" caption="First saved" />
                 <Evidence page={doc.page} boxes={r.boxes.slice(0, 1)} color={color} caption="As uploaded" />
               </>
             ) : (
@@ -34,6 +36,7 @@ function Reason({ doc, r, active, onHover, onPick }) {
 }
 
 function Decision({ doc }) {
+  const notify = useToast();
   const [state, setState] = useState({});
   useEffect(() => setState({}), [doc.id]);
   const save = async (label) => {
@@ -41,8 +44,10 @@ function Decision({ doc }) {
     try {
       await saveDecision(doc.id, label);
       setState({ saved: label });
+      notify(`Marked ${doc.name} as ${label}`, "success");
     } catch (e) {
       setState({ error: e.message });
+      notify(e.message, "error");
     }
   };
   return (
@@ -123,7 +128,26 @@ function BankFields({ ex }) {
 
 const ORDER = { fail: 0, warn: 1, pass: 2, skip: 3 };
 
-export default function ReportPanel({ doc, active, onHover, onPick, focus }) {
+// Tab row with an underline that slides to the selected tab.
+function Tabs({ tab, setTab, items }) {
+  const refs = useRef({});
+  const [bar, setBar] = useState({ left: 0, width: 0 });
+  useLayoutEffect(() => {
+    const el = refs.current[tab];
+    if (el) setBar({ left: el.offsetLeft, width: el.offsetWidth });
+  }, [tab, items.map((i) => i[1]).join()]);
+  return (
+    <div className="tabs" role="tablist">
+      {items.map(([k, label]) => (
+        <button key={k} ref={(el) => { refs.current[k] = el; }} role="tab" aria-selected={tab === k}
+                onClick={() => setTab(k)}>{label}</button>
+      ))}
+      <span className="tab-bar" style={{ transform: `translateX(${bar.left}px)`, width: bar.width }} aria-hidden="true" />
+    </div>
+  );
+}
+
+export default function ReportPanel({ doc, active, onHover, onPick, focus, onStep }) {
   const [tab, setTab] = useState("reasons");
   useEffect(() => setTab("reasons"), [doc.id]);
   useEffect(() => {
@@ -137,7 +161,7 @@ export default function ReportPanel({ doc, active, onHover, onPick, focus }) {
   const strong = doc.reasons.filter((r) => r.status === "fail");
   const weak = doc.reasons.filter((r) => r.status === "warn");
   const counts = doc.checks.reduce((a, c) => ({ ...a, [c.status]: (a[c.status] || 0) + 1 }), {});
-  const item = (r) => <Reason key={r.n} doc={doc} r={r} active={active} onHover={onHover} onPick={onPick} />;
+  const item = (r, i) => <Reason key={`${doc.id}-${r.n}`} doc={doc} r={r} active={active} onHover={onHover} onPick={onPick} order={i} />;
 
   return (
     <div className="report">
@@ -155,14 +179,23 @@ export default function ReportPanel({ doc, active, onHover, onPick, focus }) {
           confirmed at the source.</p>
       )}
 
-      <div className="tabs" role="tablist">
-        {[["reasons", `Reasons (${doc.reasons.length})`], ["read", "What was read"], ["checks", `All checks (${doc.checks.length})`]].map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>
-        ))}
-      </div>
+      <Tabs tab={tab} setTab={setTab} items={[["reasons", `Reasons (${doc.reasons.length})`], ["read", "What was read"],
+                                              ["checks", `All checks (${doc.checks.length})`]]} />
 
       {tab === "reasons" && (
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "1.25rem" }}>
+        <div className="tab-panel" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "1.25rem" }}>
+          {doc.reasons.length > 1 && (
+            <div className="reason-head">
+              <span className="muted" style={{ fontSize: ".875rem" }}>
+                {active ? `Showing reason ${active} of ${doc.reasons.length}` : "Step through the reasons"}
+              </span>
+              <span className="spacer" />
+              <div className="segmented" role="group" aria-label="Step through reasons">
+                <button onClick={() => onStep(-1)} title="Previous reason (K)">Previous</button>
+                <button onClick={() => onStep(1)} title="Next reason (J)">Next</button>
+              </div>
+            </div>
+          )}
           {strong.length > 0 && (
             <section className="reason-group">
               <h3>Strong evidence</h3>
@@ -173,7 +206,7 @@ export default function ReportPanel({ doc, active, onHover, onPick, focus }) {
             <section className="reason-group">
               <h3>Weak signals</h3>
               <p>Common in genuine documents too. They matter only alongside strong evidence.</p>
-              <ul className="reasons">{weak.map(item)}</ul>
+              <ul className="reasons">{weak.map((r, i) => item(r, i + strong.length))}</ul>
             </section>
           )}
           {!doc.reasons.length && (
@@ -185,7 +218,7 @@ export default function ReportPanel({ doc, active, onHover, onPick, focus }) {
       )}
 
       {tab === "read" && (
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "1rem" }}>
+        <div className="tab-panel" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "1rem" }}>
           {doc.doc_type === "bank_statement" ? <BankFields ex={doc.extracted} /> : <PayStubFields ex={doc.extracted} />}
           <p className="muted" style={{ fontSize: ".875rem" }}>
             Read from the {doc.extracted.extraction_method === "ocr" ? "photo with OCR" : "PDF's text layer"}.
@@ -195,7 +228,7 @@ export default function ReportPanel({ doc, active, onHover, onPick, focus }) {
       )}
 
       {tab === "checks" && (
-        <>
+        <div className="tab-panel">
           <p className="muted" style={{ fontSize: ".9rem" }}>
             {counts.pass || 0} passed, {counts.fail || 0} failed, {counts.warn || 0} weak signals,{" "}
             {counts.skip || 0} couldn't run for lack of data.
@@ -214,7 +247,7 @@ export default function ReportPanel({ doc, active, onHover, onPick, focus }) {
               </tbody>
             </table>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

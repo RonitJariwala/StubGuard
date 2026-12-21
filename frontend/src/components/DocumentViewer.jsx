@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { groupMarks } from "../lib/marks";
 
-const ZOOMS = [1, 1.5, 2, 3];
+export const ZOOMS = [1, 1.5, 2, 3];
 
 function Marks({ page, spots, active, onHover, onPick, color }) {
   const W = page.width;
@@ -12,7 +12,7 @@ function Marks({ page, spots, active, onHover, onPick, color }) {
     <svg className="marks" viewBox={`0 0 ${page.width} ${page.height}`} preserveAspectRatio="none">
       {spots.map((s, i) => {
         const [x0, t, x1, b] = s.box;
-        const col = color || (s.status === "fail" ? "var(--fail)" : "var(--warn)");
+        const col = color || (s.status === "fail" ? "var(--mark-fail)" : "var(--mark-warn)");
         const label = s.ns.join(", ");
         const w = Math.max(2 * r, label.length * fs * 0.62 + r);
         const cy = (t + b) / 2;
@@ -20,15 +20,17 @@ function Marks({ page, spots, active, onHover, onPick, color }) {
         const on = active != null && s.ns.includes(active);
         const dim = active != null && !on;
         return (
-          <g key={i} className={`mark${on ? " on" : ""}${dim ? " dim" : ""}`}
+          <g key={i} className={`mark${on ? " on" : ""}${dim ? " dim" : ""}`} style={{ "--i": s.ns[0] - 1 }}
              onMouseEnter={() => onHover?.(s.ns[0])} onMouseLeave={() => onHover?.(null)}
              onClick={(e) => { e.stopPropagation(); onPick?.(s.ns[0]); }}>
             <title>{`Reason ${label}`}</title>
             <rect className="box" x={x0 - pad} y={t - pad} width={x1 - x0 + 2 * pad} height={b - t + 2 * pad}
-                  rx={pad} stroke={col} vectorEffect="non-scaling-stroke" />
-            <rect x={right - w} y={cy - r} width={w} height={2 * r} rx={r} fill={col} />
-            <text x={right - w / 2} y={cy} fill="white" fontSize={fs} fontWeight="700"
-                  textAnchor="middle" dominantBaseline="central">{label}</text>
+                  rx={pad} stroke={col} pathLength="1" vectorEffect="non-scaling-stroke" />
+            <g className="pill">
+              <rect x={right - w} y={cy - r} width={w} height={2 * r} rx={r} fill={col} />
+              <text x={right - w / 2} y={cy} fill="#fff" fontSize={fs} fontWeight="700"
+                    textAnchor="middle" dominantBaseline="central">{label}</text>
+            </g>
           </g>
         );
       })}
@@ -36,11 +38,7 @@ function Marks({ page, spots, active, onHover, onPick, color }) {
   );
 }
 
-export default function DocumentViewer({ doc, active, onHover, onPick, focus }) {
-  const [zoom, setZoom] = useState(1);
-  const [marksOn, setMarksOn] = useState(true);
-  const [view, setView] = useState("uploaded");
-  const [split, setSplit] = useState(50);
+export default function DocumentViewer({ doc, active, onHover, onPick, focus, view, setView, zoom, setZoom, marksOn, setMarksOn }) {
   const scroller = useRef(null);
   const pageRef = useRef(null);
   const dragging = useRef(false);
@@ -51,12 +49,13 @@ export default function DocumentViewer({ doc, active, onHover, onPick, focus }) 
     .filter((c) => c.box)
     .map((c) => ({ box: c.box, ns: [revision?.n ?? 0], status: "orig" })), [doc, revision]);
 
-  // Start the handle just right of the edited values, so the originals show first.
+  // Start the compare handle just right of the edited values, so the originals show first.
   const changed = (doc.original?.changes || []).filter((c) => c.box).map((c) => c.box);
   const startSplit = changed.length
     ? Math.min(96, (Math.max(...changed.map((b) => b[2])) / doc.page.width) * 100 + 3) : 50;
   const knobTop = changed.length ? (changed[0][1] / doc.page.height) * 100 : 50;
-  useEffect(() => { setView("uploaded"); setZoom(1); setSplit(startSplit); }, [doc.id]);
+  const [split, setSplit] = useState(startSplit);
+  useEffect(() => setSplit(startSplit), [doc.id, view]);
 
   useEffect(() => {
     if (!focus || !scroller.current || !pageRef.current) return;
@@ -81,6 +80,7 @@ export default function DocumentViewer({ doc, active, onHover, onPick, focus }) 
     onPointerUp: () => { dragging.current = false; },
   } : {};
   const zi = ZOOMS.indexOf(zoom);
+  const blue = { color: "var(--mark-orig)" };
 
   return (
     <div>
@@ -88,7 +88,7 @@ export default function DocumentViewer({ doc, active, onHover, onPick, focus }) 
         {doc.original && (
           <div className="segmented" role="group" aria-label="Version">
             {[["uploaded", "As uploaded"], ["compare", "Compare"], ["original", "First saved"]].map(([k, label]) => (
-              <button key={k} aria-pressed={view === k} onClick={() => { setView(k); if (k === "compare") setSplit(startSplit); }}>{label}</button>
+              <button key={k} aria-pressed={view === k} onClick={() => setView(k)}>{label}</button>
             ))}
           </div>
         )}
@@ -100,7 +100,7 @@ export default function DocumentViewer({ doc, active, onHover, onPick, focus }) 
         <span className="spacer" />
         <div className="segmented" role="group" aria-label="Zoom">
           <button aria-label="Zoom out" disabled={zi <= 0} onClick={() => setZoom(ZOOMS[zi - 1])}>−</button>
-          <button aria-pressed={false} onClick={() => setZoom(1)} className="num">{Math.round(zoom * 100)}%</button>
+          <button onClick={() => setZoom(1)} className="num" title="Fit to width">{Math.round(zoom * 100)}%</button>
           <button aria-label="Zoom in" disabled={zi >= ZOOMS.length - 1} onClick={() => setZoom(ZOOMS[zi + 1])}>+</button>
         </div>
       </div>
@@ -113,7 +113,7 @@ export default function DocumentViewer({ doc, active, onHover, onPick, focus }) 
               <img src={doc.original.image} alt="The file as first saved" draggable={false} />
               {marksOn && (
                 <div className="compare-layer" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
-                  <Marks page={doc.original} spots={originalSpots} color="var(--civic)" />
+                  <Marks page={doc.original} spots={originalSpots} {...blue} />
                 </div>
               )}
               <div className="compare-layer" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
@@ -126,8 +126,8 @@ export default function DocumentViewer({ doc, active, onHover, onPick, focus }) 
                    aria-label="Compare the first saved version with the uploaded one"
                    aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split)}
                    onKeyDown={(e) => {
-                     if (e.key === "ArrowLeft") setSplit((s) => Math.max(0, s - 5));
-                     if (e.key === "ArrowRight") setSplit((s) => Math.min(100, s + 5));
+                     if (e.key === "ArrowLeft") { e.stopPropagation(); setSplit((s) => Math.max(0, s - 5)); }
+                     if (e.key === "ArrowRight") { e.stopPropagation(); setSplit((s) => Math.min(100, s + 5)); }
                    }}>
                 <span aria-hidden="true" style={{ top: `${knobTop}%` }}>⇆</span>
               </div>
@@ -135,7 +135,7 @@ export default function DocumentViewer({ doc, active, onHover, onPick, focus }) 
           ) : view === "original" && doc.original ? (
             <>
               <img src={doc.original.image} alt="The file as first saved" draggable={false} />
-              {marksOn && <Marks page={doc.original} spots={originalSpots} color="var(--civic)" />}
+              {marksOn && <Marks page={doc.original} spots={originalSpots} {...blue} />}
             </>
           ) : (
             <>
@@ -151,7 +151,7 @@ export default function DocumentViewer({ doc, active, onHover, onPick, focus }) 
           : view === "original"
             ? "Recovered from inside the uploaded PDF. Blue boxes are values that were changed later."
             : spots.length
-              ? "Hover a mark to see its reason. Click it to jump to the explanation."
+              ? "Hover or click a mark to see its reason. Press ? for keyboard shortcuts."
               : "Nothing on the page was flagged."}
       </p>
     </div>

@@ -12,8 +12,8 @@ export default function SampleList({ samples, onPick }) {
           <h3>{title}</h3>
           <p>{note}</p>
           <ul className="sample-list">
-            {samples.filter((s) => s.group === key).map((s) => (
-              <li key={s.name}>
+            {samples.filter((s) => s.group === key).map((s, i) => (
+              <li key={s.name} style={{ "--i": i }}>
                 <button onClick={() => onPick(s)}>
                   <span className="t">{s.title}</span>
                   <span className="tag">{s.kind}</span>

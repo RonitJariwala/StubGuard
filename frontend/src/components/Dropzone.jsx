@@ -13,7 +13,7 @@ export default function Dropzone({ multiple = false, compact = false, onFiles, c
          onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), input.current.click())}
          onDragOver={(e) => { e.preventDefault(); setOver(true); }}
          onDragLeave={() => setOver(false)}
-         onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files); }}>
+         onDrop={(e) => { e.preventDefault(); e.stopPropagation(); setOver(false); take(e.dataTransfer.files); }}>
       <input ref={input} type="file" hidden accept=".pdf,.png,.jpg,.jpeg" multiple={multiple}
              onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
       {children}
