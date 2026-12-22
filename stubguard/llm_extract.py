@@ -1,17 +1,6 @@
-"""Optional: extract fields from ANY pay stub layout with a vision LLM.
+"""Optional vision-LLM extractor for layouts the regex parser can't read.
 
-The regex parser in extract.py only understands layouts it was written for.
-Real stubs come in thousands of layouts, so production systems use a vision
-model for extraction and keep the checks deterministic.
-
-CRITICAL: the model must TRANSCRIBE, never correct. LLMs like to fix arithmetic,
-which would silently erase the exact inconsistencies we're trying to catch.
-
-Requires:  pip install anthropic   and   ANTHROPIC_API_KEY in the environment.
-Model:     STUBGUARD_LLM_MODEL (default below).
-
-Privacy: pay stubs contain PII. For government deployments, run a local/on-prem
-vision model instead and keep this same interface.
+Needs `pip install anthropic` and ANTHROPIC_API_KEY.
 """
 from __future__ import annotations
 

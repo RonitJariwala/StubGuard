@@ -1,4 +1,4 @@
-"""Fictional people and employers. Nothing here refers to a real entity."""
+"""Fictional people and employers."""
 from __future__ import annotations
 
 import random
@@ -16,13 +16,13 @@ NOUN = ["Logistics", "Health Partners", "Manufacturing", "Foods", "Construction"
 SUFFIX = ["LLC", "Inc.", "Corp.", "Co.", "Group LLC"]
 STREETS = ["Elm St", "Oak Ave", "Main St", "Cedar Ln", "Park Blvd", "Lakeview Dr", "Willow Way",
            "Hillcrest Rd", "River Rd", "Sunset Ave", "Birch Ct", "Market St"]
-# (state, city) pairs; ZIPs are random and not meant to be valid
+# ZIPs are random
 PLACES = [("TX", "Austin"), ("TX", "Houston"), ("FL", "Tampa"), ("FL", "Orlando"), ("WA", "Spokane"),
           ("NV", "Reno"), ("TN", "Nashville"), ("CA", "Fresno"), ("CA", "San Jose"), ("NY", "Albany"),
           ("NY", "Buffalo"), ("MA", "Worcester"), ("IL", "Peoria"), ("PA", "Erie"), ("OH", "Dayton"),
           ("GA", "Macon"), ("NC", "Durham"), ("MI", "Lansing"), ("AZ", "Tempe"), ("CO", "Pueblo"),
           ("NJ", "Trenton"), ("VA", "Roanoke")]
-# Approximate effective state withholding rates for synthetic data only
+# rough state tax rates (synthetic data only)
 STATE_RATE = {"CA": 0.045, "NY": 0.05, "MA": 0.05, "IL": 0.0495, "PA": 0.0307, "OH": 0.028,
               "GA": 0.0519, "NC": 0.0399, "MI": 0.0425, "AZ": 0.025, "CO": 0.044, "NJ": 0.04,
               "VA": 0.0475}

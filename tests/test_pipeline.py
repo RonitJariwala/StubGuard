@@ -1,7 +1,4 @@
-"""End-to-end: generate documents, run the full analysis, check verdicts.
-
-Uses rules + forensics only (no ML) so results don't depend on a trained model.
-"""
+"""End-to-end tests (rules + forensics, no ML)."""
 import random
 from datetime import date
 from pathlib import Path
@@ -82,3 +79,16 @@ def test_flagged_reasons_have_highlights(tmp_path):
     marked = {h["n"] for h in r.metrics["highlights"]}
     assert 1 in marked
     assert r.metrics["coord_space"] == "pdf_points"
+
+
+def test_previous_revision_bytes(tmp_path):
+    from stubguard.forensics import previous_revision_bytes
+    rng = random.Random(5)
+    for _ in range(50):
+        pdf, meta = FORGERIES["clean_edit"](rng, 2026, MAX)
+        if meta["variant"] == "with_history":
+            break
+    prev = previous_revision_bytes(pdf)
+    assert prev is not None and len(prev) < len(pdf) and prev.rstrip().endswith(b"%%EOF")
+    genuine, _ = make_genuine(random.Random(1), 2026, MAX)
+    assert previous_revision_bytes(genuine) is None or b"%%EOF" in genuine

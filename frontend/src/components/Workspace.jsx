@@ -3,6 +3,7 @@ import { useKeys } from "../lib/keys";
 import { caseSummary, docKind, download, reportJson, stem } from "../lib/format";
 import { useToast } from "../lib/toast";
 import DocumentViewer, { ZOOMS } from "./DocumentViewer";
+import { IconDownload } from "./Icons";
 import ReportPanel from "./ReportPanel";
 
 const narrow = () => window.matchMedia("(max-width: 1020px)").matches;
@@ -63,8 +64,8 @@ export default function Workspace({ doc, onClose, closeLabel, keysEnabled = true
         <h1>{doc.name}</h1>
         <span className="tag">{docKind(doc)}</span>
         <span className="spacer" />
-        <button className="btn" onClick={() => save("summary")}>Download summary</button>
-        <button className="btn" onClick={() => save("json")}>Download report</button>
+        <button className="btn" onClick={() => save("summary")}><IconDownload /> Download summary</button>
+        <button className="btn" onClick={() => save("json")}><IconDownload /> Download report</button>
         {onClose && <button className="btn primary" onClick={onClose}>{closeLabel}</button>}
       </div>
       <div className="segmented pane-switch" role="group" aria-label="Show">

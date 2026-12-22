@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { saveDecision } from "../lib/api";
+import { explain } from "../lib/explain";
 import { useToast } from "../lib/toast";
 import { BANDS, CATEGORY, STATUS, money } from "../lib/format";
 import Evidence from "./Evidence";
@@ -17,6 +18,12 @@ function Reason({ doc, r, active, onHover, onPick, order }) {
       <div>
         <p>{r.message}</p>
         <p className="cat">{CATEGORY[r.category] || r.category}{r.status === "warn" ? ", weak on its own" : ""}</p>
+        {explain(r) && (
+          <details className="why" onClick={(e) => e.stopPropagation()}>
+            <summary>Why this matters</summary>
+            <p>{explain(r)}</p>
+          </details>
+        )}
         {r.boxes.length > 0 && (
           <div className="crops">
             {revision ? (

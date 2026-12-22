@@ -10,8 +10,11 @@ pandas>=2.0
 scikit-learn==1.9.1   # must match the version models/ was trained with
 joblib>=1.6
 
-# Reviewer app
-streamlit>=1.40
+# Web app
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
+httpx>=0.27          # FastAPI test client
 
 # Tests
 pytest>=8.0

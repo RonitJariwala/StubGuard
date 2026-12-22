@@ -1,9 +1,4 @@
-"""Explainable consistency checks on an extracted pay stub.
-
-Each rule returns a Finding. Weights express how strongly a FAILURE suggests
-tampering (0..1). Rules skip themselves when the fields they need are missing,
-so a sparse extraction lowers coverage instead of creating false alarms.
-"""
+"""Consistency checks on an extracted pay stub."""
 from __future__ import annotations
 
 from datetime import timedelta
@@ -13,7 +8,7 @@ from . import constants as C
 from .models import Finding, PayStub
 
 MONEY_TOL = 0.015     # dollars; rounding to the cent
-RATE_TOL = 0.02       # dollars per line for FICA rounding
+RATE_TOL = 0.02       # FICA rounding
 
 
 def _f(cid, cat, status, weight, msg, **detail) -> Finding:
@@ -33,7 +28,6 @@ def _year(stub: PayStub) -> Optional[int]:
     return d.year if d else None
 
 
-# --------------------------------------------------------------------------- math
 def earnings_sum(stub: PayStub) -> Finding:
     cid = "math.earnings_sum"
     if not stub.earnings or not stub.gross or stub.gross.current is None:
@@ -92,11 +86,8 @@ def net_equation(stub: PayStub) -> Finding:
               delta=round(n.current - expected, 2))
 
 
-# --------------------------------------------------------------------------- statutory
 def _fica_wage_bounds(stub: PayStub) -> tuple[float, float]:
-    """Social Security / Medicare wages = gross minus Section 125 items (health,
-    dental, FSA...). 401(k) deferrals do NOT reduce them. Any non-tax deduction
-    other than 401(k) is treated as potentially pre-tax, to stay lenient."""
+    """FICA wage range: gross minus possible pre-tax deductions (401k excluded)."""
     g = stub.gross.current
     taxes = {"fit", "ss", "medicare", "sit", "k401"}
     sec125 = sum((d.current or 0) for k, d in stub.deductions.items() if k not in taxes)
@@ -111,7 +102,7 @@ def ss_rate(stub: PayStub) -> Finding:
     year = _year(stub)
     base = C.SS_WAGE_BASE.get(year or 0)
     lo, hi = _fica_wage_bounds(stub)
-    # Wage-base cap: if YTD SS has reached the cap, current SS may be reduced or zero.
+    # SS stops once the yearly cap is reached
     capped = bool(base and ss.ytd is not None and ss.ytd >= round(base * C.SS_RATE, 2) - 1)
     if capped and ss.current <= hi * C.SS_RATE + RATE_TOL:
         return _f(cid, "statutory", "pass", 0.9, "Social Security at or near the annual wage-base cap")
@@ -141,7 +132,7 @@ def medicare_rate(stub: PayStub) -> Finding:
 
 
 def ss_medicare_ratio(stub: PayStub) -> Finding:
-    """6.2 / 1.45 = 4.276. Holds whatever the wage base is, until SS caps out."""
+    """6.2 / 1.45 = 4.28 regardless of wage level."""
     cid = "statutory.ss_medicare_ratio"
     ss, med = stub.deductions.get("ss"), stub.deductions.get("medicare")
     if not ss or not med or not ss.current or not med.current:
@@ -193,7 +184,6 @@ def federal_tax(stub: PayStub) -> Finding:
     return _f(cid, "statutory", "pass", 0.5, "Federal withholding is within a plausible range")
 
 
-# --------------------------------------------------------------------------- ytd
 def _periods_elapsed(stub: PayStub) -> Optional[float]:
     d = stub.pay_date or stub.period_end
     if not d or not stub.pay_frequency:
@@ -203,8 +193,7 @@ def _periods_elapsed(stub: PayStub) -> Optional[float]:
 
 
 def base_pay_line(stub: PayStub):
-    """The recurring pay line (salary / regular wages). Bonuses and overtime are
-    irregular, so YTD-vs-periods logic should use this line when available."""
+    """Salary or regular-pay line; bonuses and overtime vary too much."""
     for e in stub.earnings:
         lab = e.label.lower()
         if (lab.startswith("salary") or lab.startswith("regular")) and e.current and e.ytd:
@@ -276,7 +265,6 @@ def ss_ytd_cap(stub: PayStub) -> Finding:
               f"YTD Social Security ${ss.ytd:,.2f} exceeds the {_year(stub)} maximum of ${cap:,.2f}")
 
 
-# --------------------------------------------------------------------------- dates
 def date_sanity(stub: PayStub) -> Finding:
     cid = "dates.pay_period"
     s, e, p = stub.period_start, stub.period_end, stub.pay_date
@@ -302,7 +290,6 @@ def date_sanity(stub: PayStub) -> Finding:
     return _f(cid, "dates", "pass", 0.7, "Pay period and pay date are consistent")
 
 
-# --------------------------------------------------------------------------- identity
 def ein_format(stub: PayStub) -> Finding:
     cid = "identity.ein"
     if not stub.ein:
@@ -326,6 +313,6 @@ def run_rules(stub: PayStub) -> list[Finding]:
     for rule in ALL_RULES:
         try:
             out.append(rule(stub))
-        except Exception as exc:  # a rule bug must never crash an analysis
+        except Exception as exc:  # one broken rule shouldn't stop the run
             out.append(Finding(rule.__name__, "extraction", "skip", 0.0, f"Rule error: {exc}"))
     return out

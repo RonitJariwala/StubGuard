@@ -59,7 +59,7 @@ export function ThemeToggle() {
   const { resolved, toggle } = useTheme();
   const dark = resolved === "dark";
   return (
-    <button className="btn quiet icon theme-toggle" data-dark={dark}
+    <button className="hbtn icon theme-toggle" data-dark={dark}
             aria-label={dark ? "Switch to light theme" : "Switch to dark theme"} title="Switch theme (T)"
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();

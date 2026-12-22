@@ -1,9 +1,4 @@
-"""Simulate a year of payroll for a fictional employee so that every number on a
-genuine synthetic stub is internally consistent, including YTD totals.
-
-Federal and state withholding use SIMPLIFIED approximations (good enough for
-plausibility checks, not real withholding tables). FICA follows the statute.
-"""
+"""Payroll simulation so genuine stubs are consistent. Withholding is simplified."""
 from __future__ import annotations
 
 import calendar
@@ -16,7 +11,7 @@ from stubguard import constants as C
 
 from . import people
 
-# Simplified 2026 single-filer brackets (annual taxable income) and std deduction
+# simplified 2026 single-filer brackets
 BRACKETS = [(12_400, 0.10), (50_400, 0.12), (105_700, 0.22), (201_775, 0.24),
             (256_225, 0.32), (640_600, 0.35), (float("inf"), 0.37)]
 STD_DEDUCTION = 16_100
@@ -38,8 +33,8 @@ class Profile:
     hourly_rate: float = 0.0
     k401_pct: float = 0.0
     health_per_period: float = 0.0
-    fit_factor: float = 1.0       # stands in for W-4 differences
-    hire_period: int = 1          # 1 = employed all year
+    fit_factor: float = 1.0       # W-4 variation
+    hire_period: int = 1          # 1 = full year
     pay_lag_days: int = 5
 
 
@@ -77,7 +72,7 @@ def random_profile(rng: random.Random) -> Profile:
         ssn_last4=f"{rng.randint(0, 9999):04d}", address=addr, state=state,
         pay_type=pay_type, frequency=freq,
         annual_salary=round(rng.uniform(32_000, 160_000), -2),
-        hourly_rate=rng.randrange(1500, 6000, 50) / 100,      # multiples of $0.50
+        hourly_rate=rng.randrange(1500, 6000, 50) / 100,      # $0.50 steps
         k401_pct=rng.choice([0, 0, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10]),
         health_per_period=rng.choice([0, 0, round(rng.uniform(25, 260), 2)]),
         fit_factor=rng.uniform(0.6, 1.25),
@@ -98,7 +93,7 @@ def schedule(year: int, freq: str, lag: int = 5) -> list[tuple[date, date, date]
     if freq in ("weekly", "biweekly"):
         step = 7 if freq == "weekly" else 14
         d = date(year, 1, 2)
-        while d.weekday() != 4:          # first Friday on/after Jan 2
+        while d.weekday() != 4:          # first Friday from Jan 2
             d += timedelta(days=1)
         while d.year == year:
             end = d - timedelta(days=lag)
@@ -111,7 +106,7 @@ def schedule(year: int, freq: str, lag: int = 5) -> list[tuple[date, date, date]
                 end = date(year, m, e)
                 pay = _business_day_back(end + timedelta(days=5))
                 out.append((date(year, m, s), end, pay))
-    else:  # monthly, paid on the last business day of the month
+    else:  # monthly: last business day
         for m in range(1, 13):
             last = date(year, m, calendar.monthrange(year, m)[1])
             out.append((date(year, m, 1), last, _business_day_back(last)))
@@ -182,7 +177,7 @@ def simulate(profile: Profile, year: int, period_no: int, rng: random.Random,
             k = ln.key if ln.key not in ("regular", "overtime", "salary", "bonus") else "earn:" + ln.key
             ytd[k] = round(ytd.get(k, 0.0) + ln.current, 2)
             cur[k] = ln
-    # earnings that appeared earlier in the year but not this period still show YTD
+    # keep YTD for earnings not paid this period
     for k in ytd:
         if k.startswith("earn:") and k not in cur:
             cur[k] = Line(k.split(":")[1], 0.0, 0)

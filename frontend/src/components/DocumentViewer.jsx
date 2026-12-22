@@ -3,7 +3,7 @@ import { groupMarks } from "../lib/marks";
 
 export const ZOOMS = [1, 1.5, 2, 3];
 
-function Marks({ page, spots, active, onHover, onPick, color }) {
+export function Marks({ page, spots, active, onHover, onPick, color }) {
   const W = page.width;
   const r = W * 0.0105;
   const fs = r * 1.15;

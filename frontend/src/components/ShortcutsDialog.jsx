@@ -10,7 +10,8 @@ const GROUPS = [
     [["J", "K"], "Move through the queue"], [["Enter"], "Open the selected document"],
     [["←", "→"], "Previous or next document, while one is open"], [["Esc"], "Back to the queue"],
   ]],
-  ["Anywhere", [[["?"], "Show these shortcuts"], [["T"], "Switch between light and dark"]]],
+  ["Anywhere", [[["Ctrl", "K"], "Search pages, samples and actions (⌘K on a Mac)"], [["/"], "Search"],
+    [["?"], "Show these shortcuts"], [["T"], "Switch between light and dark"]]],
 ];
 
 export default function ShortcutsDialog({ onClose }) {

@@ -1,27 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { analyzeFile, analyzeSample, crosscheck } from "../lib/api";
 import { BANDS, docKind, download, toCsv } from "../lib/format";
+import { useKeys } from "../lib/keys";
+import { useToast } from "../lib/toast";
 import Dropzone from "../components/Dropzone";
+import { useDroppedFiles } from "../components/GlobalDrop";
+import { IconDownload, IconLeft, IconPlus, IconRight } from "../components/Icons";
 import Workspace from "../components/Workspace";
 
 let counter = 0;
 
+// Slides in from the right, and back out before it unmounts.
 function Drawer({ onClose, children }) {
+  const [leaving, setLeaving] = useState(false);
+  const close = () => { setLeaving(true); setTimeout(onClose, 200); };
   useEffect(() => {
-    const esc = (e) => e.key === "Escape" && onClose();
+    const esc = (e) => e.key === "Escape" && close();
     document.addEventListener("keydown", esc);
     document.body.style.overflow = "hidden";
     return () => { document.removeEventListener("keydown", esc); document.body.style.overflow = ""; };
-  }, [onClose]);
+  }, []);
   return (
     <>
-      <div className="drawer-backdrop" onClick={onClose} />
-      <div className="drawer" role="dialog" aria-modal="true">{children}</div>
+      <div className={`drawer-backdrop${leaving ? " leaving" : ""}`} onClick={close} />
+      <div className={`drawer${leaving ? " leaving" : ""}`} role="dialog" aria-modal="true">{children}</div>
     </>
   );
 }
 
-export default function Batch({ settings, samples }) {
+export default function Batch({ settings, samples, active }) {
+  const notify = useToast();
+  const [cursor, setCursor] = useState(null);
+  const [finished, setFinished] = useState(null);
   const [items, setItems] = useState([]);
   const [cross, setCross] = useState([]);
   const [filter, setFilter] = useState("all");
@@ -54,7 +64,7 @@ export default function Batch({ settings, samples }) {
         }
       });
     }
-    queue.current = queue.current.then(refreshCross);
+    queue.current = queue.current.then(refreshCross).then(() => setFinished(Date.now()));
   };
 
   const clear = () => { setItems([]); setCross([]); docs.current = {}; setOpen(null); };
@@ -101,6 +111,35 @@ export default function Batch({ settings, samples }) {
   const need = rows.filter((r) => r.band === "high" || r.band === "review" || r.status === "error").length;
   const count = (b) => rows.filter((r) => r.band === b).length;
   const openRow = rows.find((r) => r.key === open);
+  // Keyboard: J/K move through the queue, Enter opens, arrows switch documents while one is open.
+  const openable = shown.filter((r) => r.doc);
+  const at = openable.findIndex((r) => r.key === (open ?? cursor));
+  const move = (d) => {
+    if (!openable.length) return;
+    const i = at < 0 ? (d > 0 ? 0 : openable.length - 1) : Math.min(openable.length - 1, Math.max(0, at + d));
+    if (open) setOpen(openable[i].key);
+    else {
+      setCursor(openable[i].key);
+      document.getElementById(`row-${openable[i].key}`)?.scrollIntoView({ block: "nearest" });
+    }
+  };
+  useKeys(open ? { ArrowLeft: () => move(-1), ArrowRight: () => move(1) }
+               : { j: () => move(1), k: () => move(-1), Enter: () => cursor && setOpen(cursor) }, active);
+
+  useDroppedFiles((files) => add(files.map((f) => ({ name: f.name, file: f }))), active);
+  useEffect(() => {
+    const on = () => add(samples.map((s) => ({ name: s.name, sample: s.name })));
+    window.addEventListener("stubguard:add-samples", on);
+    return () => window.removeEventListener("stubguard:add-samples", on);
+  });
+
+  // Announce once the queue and the cross-document checks have both finished.
+  useEffect(() => {
+    if (finished && pending === 0 && rows.length) {
+      notify(`Checked ${rows.length} documents. ${need} need a closer look.`, need ? "info" : "success");
+    }
+  }, [finished]);
+
   const sortBy = (key) => setSort((s) => ({ key, dir: s.key === key ? -s.dir : key === "risk" ? -1 : 1 }));
   const arrow = (key) => (sort.key === key ? (sort.dir < 0 ? " ▼" : " ▲") : "");
 
@@ -120,8 +159,8 @@ export default function Batch({ settings, samples }) {
       </Dropzone>
 
       <div className="batch-tools">
-        <button className="btn" onClick={() => add(samples.map((s) => ({ name: s.name, sample: s.name })))}>
-          Add all samples
+        <button className="btn primary" onClick={() => add(samples.map((s) => ({ name: s.name, sample: s.name })))}>
+          <IconPlus /> Add all samples
         </button>
         {items.length > 0 && (
           <>
@@ -142,7 +181,7 @@ export default function Batch({ settings, samples }) {
             <button className="btn" disabled={!done.length}
                     onClick={() => download("stubguard-queue.csv", toCsv(rows.filter((r) => r.status === "done")
                       .map((r) => ({ ...r, band: BANDS[r.band]?.label }))), "text/csv")}>
-              Export CSV
+              <IconDownload /> Export CSV
             </button>
           </>
         )}
@@ -150,9 +189,15 @@ export default function Batch({ settings, samples }) {
 
       {items.length > 0 && (
         <>
+          {pending > 0 && (
+            <div className="progress" role="progressbar" aria-label="Checking documents"
+                 aria-valuemin={0} aria-valuemax={rows.length} aria-valuenow={rows.length - pending}>
+              <span style={{ width: `${((rows.length - pending) / rows.length) * 100}%` }} />
+            </div>
+          )}
           <p className="muted" style={{ marginBottom: ".6rem" }} aria-live="polite">
             <strong style={{ color: "var(--ink)" }}>{need} of {rows.length}</strong> documents need a closer look.
-            {pending > 0 && ` Still checking ${pending}.`} Select a row to open it.
+            {pending > 0 && ` Still checking ${pending}.`} Select a row to open it, or use J and K.
           </p>
           <div className="table-wrap">
             <table className="queue">
@@ -167,21 +212,22 @@ export default function Batch({ settings, samples }) {
               </thead>
               <tbody>
                 {shown.map((r) => (
-                  <tr key={r.key} className={r.band ? `band-${r.band}` : ""} tabIndex={r.doc ? 0 : -1}
+                  <tr key={r.key} id={`row-${r.key}`} tabIndex={r.doc ? 0 : -1}
+                      className={`${r.band ? `band-${r.band}` : ""}${cursor === r.key ? " cursor" : ""}`}
                       onClick={() => r.doc && setOpen(r.key)}
                       onKeyDown={(e) => e.key === "Enter" && r.doc && setOpen(r.key)}>
-                    <td style={{ fontWeight: 600 }}>{r.name.replace(/_/g, "_\u200b")}</td>
-                    <td style={{ whiteSpace: "nowrap" }}>{r.kind}</td>
-                    <td>
+                    <td className="doc-name" style={{ fontWeight: 600 }}>{r.name.replace(/_/g, "_\u200b")}</td>
+                    <td data-label="Type" style={{ whiteSpace: "nowrap" }}>{r.kind}</td>
+                    <td data-label="Risk">
                       {r.status === "checking" ? <span className="muted"><span className="spinner" /> Checking</span>
                         : r.status === "queued" ? <span className="muted">Waiting</span>
                         : r.risk != null && (
                           <span className="mini-meter num"><span className="bar"><span style={{ width: `${r.risk}%` }} /></span>{r.risk}</span>
                         )}
                     </td>
-                    <td>{r.status === "error" ? <span className="status-fail">Unreadable</span>
+                    <td data-label="Result">{r.status === "error" ? <span className="status-fail">Unreadable</span>
                       : r.band && <span className="band-text">{BANDS[r.band].label}</span>}</td>
-                    <td style={{ minWidth: 240 }}>{r.reason}</td>
+                    <td className="reason-cell" style={{ minWidth: 240 }}>{r.reason}</td>
                   </tr>
                 ))}
                 {!shown.length && <tr><td colSpan={5} className="muted">No documents match this filter.</td></tr>}
@@ -214,8 +260,19 @@ export default function Batch({ settings, samples }) {
       )}
 
       {openRow?.doc && (
-        <Drawer onClose={() => setOpen(null)}>
-          <Workspace doc={openRow.doc} onClose={() => setOpen(null)} closeLabel="Back to the queue" />
+        <Drawer onClose={() => { setCursor(open); setOpen(null); }}>
+          <Workspace doc={openRow.doc} onClose={() => { setCursor(open); setOpen(null); }} closeLabel="Back to the queue"
+                     keysEnabled={active}
+                     top={
+                       <div className="drawer-nav">
+                         <div className="segmented" role="group" aria-label="Move between documents">
+                           <button disabled={at <= 0} onClick={() => move(-1)}><IconLeft width={15} height={15} /> Previous</button>
+                           <button disabled={at >= openable.length - 1} onClick={() => move(1)}>Next <IconRight width={15} height={15} /></button>
+                         </div>
+                         <span className="num">Document {at + 1} of {openable.length}</span>
+                         <span className="muted">Use ← and → to move through the queue</span>
+                       </div>
+                     } />
         </Drawer>
       )}
     </div>

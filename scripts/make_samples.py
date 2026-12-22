@@ -45,10 +45,11 @@ def main():
             truths.append(meta["truth"])
         print("wrote", name)
     truths.append(make_case())
+    make_pair()            # this employer is deliberately left out of the registry
     make_bank()
+    truths.append(make_scans())
     Registry.from_truths(truths).save(OUT / "registry.json")
     print("wrote registry.json")
-    make_scans()
 
 
 def make_case():
@@ -84,6 +85,49 @@ def make_case():
     (OUT / "case_bank_statement_deposit_removed.pdf").write_bytes(set_meta(pdf, prod, cre, when + timedelta(days=5)))
     print("wrote case_pay_stub.pdf, case_bank_statement.pdf, case_bank_statement_deposit_removed.pdf")
     return truth(stubs[0])
+
+
+def make_pair():
+    """Two consecutive pay stubs for one person; the later one has its pay raised with taxes
+    recomputed and YTD left alone. Picked so it scores low on its own."""
+    import copy
+    import tempfile
+    from datetime import datetime, timedelta
+
+    from stubguard.analyze import analyze_file
+    from synth.forge import PAYROLL_PRODUCER, set_meta
+    from synth.payroll import random_profile, schedule, simulate
+    from synth.render import render
+
+    def save(d, name):
+        pdf, _ = render(d, "B")
+        made = datetime.combine(d.pay_date, datetime.min.time()) - timedelta(hours=20)
+        (OUT / name).write_bytes(set_meta(pdf, PAYROLL_PRODUCER["B"], PAYROLL_PRODUCER["B"], made))
+
+    for seed in range(500, 900):
+        rng = random.Random(seed)
+        prof = random_profile(rng)
+        prof.employee, prof.frequency, prof.pay_type, prof.hire_period = "Marcus T. Lee", "biweekly", "salary", 1
+        sched = schedule(2026, "biweekly", prof.pay_lag_days)
+        k = next(i + 1 for i, (_, _, p) in enumerate(sched) if p.month == 9)
+        state = rng.getstate()
+        earlier = simulate(prof, 2026, k, rng)
+        rng.setstate(state)
+        later = simulate(prof, 2026, k + 1, rng)
+        rng.setstate(state)
+        fake = simulate(copy.deepcopy(prof), 2026, k + 1, rng, salary_override=prof.annual_salary * 1.6)
+        for f, r in zip(fake.earnings + fake.deductions, later.earnings + later.deductions):
+            f.ytd = r.ytd
+        for key in ("gross", "total_ded", "net"):
+            getattr(fake, key).ytd = getattr(later, key).ytd
+        with tempfile.TemporaryDirectory() as tmp:
+            save(fake, "pair_later_pay_stub_raised.pdf")
+            if analyze_file(OUT / "pair_later_pay_stub_raised.pdf").risk_score < 30:
+                save(earlier, "pair_earlier_pay_stub.pdf")
+                print(f"wrote pair_earlier_pay_stub.pdf ({earlier.pay_date}), "
+                      f"pair_later_pay_stub_raised.pdf ({fake.pay_date}), seed {seed}")
+                return
+    raise RuntimeError("no low-scoring pair found")
 
 
 def make_bank():
@@ -123,6 +167,8 @@ def make_scans():
               fill="black", font=font)
     im.save(OUT / "forged_scan_net_pay_painted.jpg", quality=95)
     print("wrote genuine_scan.jpg, forged_scan_net_pay_painted.jpg")
+    from synth.forge import truth
+    return truth(d)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,4 @@
-"""Turn findings + extracted fields into a fixed-length feature vector.
-
-Deliberately excludes anything that identifies the template/layout (fonts by
-name, positions, employer), so the model learns tampering patterns rather than
-memorising which synthetic template a sample came from.
-"""
+"""Feature vector for the classifier. Layout details are left out on purpose."""
 from __future__ import annotations
 
 from . import constants as C

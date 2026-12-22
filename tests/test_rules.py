@@ -68,7 +68,7 @@ def test_ytd_too_many_periods_fails():
 
 
 def test_bonus_does_not_trip_ytd_rule():
-    """A one-off bonus inflates YTD gross; the rule must look at the salary line."""
+    """Bonus inflates YTD gross; the rule should use the salary line."""
     s = stub(earnings=[LineItem("Salary", 2000.00, 12000.00), LineItem("Bonus", 0.00, 9000.00)],
              gross=LineItem("Gross Pay", 2000.00, 21000.00),
              net=LineItem("Net Pay", 1667.00, 19002.00))

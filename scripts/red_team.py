@@ -1,5 +1,3 @@
-
-
 """Attack the detector the way an informed forger would, and measure what gets through.
 
 Usage: python scripts/red_team.py --n 30
@@ -23,31 +21,37 @@ from reportlab.lib.utils import ImageReader  # noqa: E402
 from reportlab.pdfgen import canvas  # noqa: E402
 
 from stubguard.analyze import analyze_file  # noqa: E402
+from stubguard.crosscheck import consecutive_stubs  # noqa: E402
 from stubguard.verify import Registry  # noqa: E402
 from synth.forge import (BROWSER, EDITORS, PAYROLL_PRODUCER, _sim_in_range, build_overlay,  # noqa: E402
                          forge_overlay_net, incremental_resave, set_meta, truth)
 
 MATCHED = random.Random(0)
 MATCHED.random = lambda: 0.0          # build_overlay then keeps alignment and size exact
-from synth.payroll import random_profile  # noqa: E402
+from synth.payroll import random_profile, schedule, simulate  # noqa: E402
 from synth.render import render  # noqa: E402
 
 MAX = date(2026, 12, 16)
 
 
 def real_and_fake(rng, mult):
-    """A real employee's stub and a fully recomputed one at a different salary."""
+    """A real stub, a recomputed one at a different salary, and the real stub before it."""
     prof = random_profile(rng)
-    prof.pay_type = "salary"
+    prof.pay_type, prof.hire_period = "salary", 1
+    sched = schedule(2026, prof.frequency, prof.pay_lag_days)
+    k = rng.choice([i + 1 for i, (_, _, p) in enumerate(sched) if p <= MAX and i >= 1])
     state = rng.getstate()
-    real = _sim_in_range(copy.deepcopy(prof), 2026, rng, MAX)
+    real = simulate(copy.deepcopy(prof), 2026, k, rng)
     rng.setstate(state)
-    fake = _sim_in_range(prof, 2026, rng, MAX, salary_override=prof.annual_salary * mult)
+    prev = simulate(copy.deepcopy(prof), 2026, k - 1, rng)
+    rng.setstate(state)
+    fake = simulate(prof, 2026, k, rng, salary_override=prof.annual_salary * mult)
+    real_and_fake.prev = prev
     return real, fake
 
 
 def finish(d, rng, producer=None):
-    tpl = rng.choice("ABC")
+    tpl = getattr(finish, "tpl", None) or rng.choice("ABC")
     pdf, _ = render(d, tpl)
     prod = PAYROLL_PRODUCER[tpl] if producer is None else producer
     made = datetime.combine(d.pay_date, datetime.min.time()) - timedelta(hours=20)
@@ -129,15 +133,26 @@ def main(argv=None):
     with tempfile.TemporaryDirectory() as tmp:
         for name, fn in ATTACKS.items():
             rng = random.Random(zlib.crc32(name.encode()))
-            alone = verified = 0
+            alone = verified = paired = tried = 0
             for i in range(a.n):
+                real_and_fake.prev = None
                 pdf, t = fn(rng)
                 p = Path(tmp) / f"a{i}.pdf"
                 p.write_bytes(pdf)
-                alone += analyze_file(p).risk_score >= a.threshold
+                r = analyze_file(p)
+                alone += r.risk_score >= a.threshold
                 verified += analyze_file(p, registry=Registry.from_truths([t])).risk_score >= a.threshold
-            rows.append((name, alone / a.n, verified / a.n))
-            print(f"{name:42} document only {alone / a.n:6.0%}   with employer records {verified / a.n:6.0%}")
+                prev = real_and_fake.prev
+                if prev is not None:                 # the genuine stub before it, already on file
+                    tried += 1
+                    q = Path(tmp) / f"p{i}.pdf"
+                    q.write_bytes(finish(prev, random.Random(i)))
+                    chain = consecutive_stubs([("previous", analyze_file(q).stub), ("submitted", r.stub)])
+                    paired += r.risk_score >= a.threshold or any(c["status"] == "fail" for c in chain)
+            with_prev = f"{paired / tried:6.0%}" if tried else "     -"
+            rows.append((name, alone / a.n, paired / tried if tried else None, verified / a.n))
+            print(f"{name:42} document only {alone / a.n:6.0%}   with previous stub {with_prev}   "
+                  f"with employer records {verified / a.n:6.0%}")
     return rows
 
 

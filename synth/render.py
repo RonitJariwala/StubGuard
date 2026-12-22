@@ -1,8 +1,4 @@
-"""Render StubData into PDFs using three different (fictional) payroll layouts.
-
-Every amount's position/font is recorded so forge.py can simulate realistic
-'cover and retype' edits at exactly the right spot.
-"""
+"""Three pay stub layouts. Records where each amount is drawn."""
 from __future__ import annotations
 
 import io
@@ -19,8 +15,8 @@ W, H = letter
 
 @dataclass
 class Pos:
-    x: float          # right edge for right-aligned text, left edge otherwise
-    y: float          # baseline (PDF coordinates, origin bottom-left)
+    x: float          # right edge if right-aligned
+    y: float          # baseline, PDF coords
     font: str
     size: float
     text: str
@@ -32,7 +28,7 @@ class Page:
         self.buf = io.BytesIO()
         self.c = canvas.Canvas(self.buf, pagesize=letter, pageCompression=1)
         self.pos: dict[str, Pos] = {}
-        # key -> (font or None, dx, dsize): how an editor re-typeset an edited value
+        # key -> (font, dx, dsize) for edited values
         self.overrides = overrides or {}
 
     def text(self, x, y, s, font, size, align="left", key=None):
@@ -81,7 +77,7 @@ SUMMARY_LABEL = {
 }
 FONTS = {"A": ("Helvetica", "Helvetica-Bold"), "B": ("Times-Roman", "Times-Bold"),
          "C": ("Courier", "Courier-Bold")}
-# x positions of right-aligned columns: rate, hours, current, ytd
+# column right edges: rate, hours, current, ytd
 COLS = {"A": (300, 370, 470, 572), "B": (250, 320, 430, 540), "C": (330, 390, 480, 570)}
 
 
@@ -94,7 +90,6 @@ def render(d: StubData, tpl: str, overrides: dict | None = None) -> tuple[bytes,
     up = (lambda s: s.upper()) if tpl == "C" else (lambda s: s)
     fmt = lambda dt: dt.strftime("%m/%d/%Y")
 
-    # ---- header
     if tpl == "A":
         c.setFillColorRGB(0.92, 0.94, 0.97)
         c.rect(30, 700, W - 60, 66, fill=1, stroke=0)
@@ -144,7 +139,6 @@ def render(d: StubData, tpl: str, overrides: dict | None = None) -> tuple[bytes,
     size = {"A": 9, "B": 10, "C": 8.5}[tpl]
     step = size + 4.5
 
-    # ---- earnings
     pg.text(40, y, up("Earnings"), bold, size)
     for x, lab in ((rx, "Rate"), (hx, "Hours"), (cx, "Current"), (yx, "YTD")):
         pg.text(x, y, up(lab), bold, size, "right")
@@ -165,7 +159,6 @@ def render(d: StubData, tpl: str, overrides: dict | None = None) -> tuple[bytes,
     pg.text(yx, y, money(d.gross.ytd), bold, size, "right", key="gross:ytd")
     y -= step * 2
 
-    # ---- deductions
     pg.text(40, y, up("Deductions"), bold, size)
     pg.text(cx, y, up("Current"), bold, size, "right")
     pg.text(yx, y, up("YTD"), bold, size, "right")
@@ -181,7 +174,6 @@ def render(d: StubData, tpl: str, overrides: dict | None = None) -> tuple[bytes,
     pg.text(yx, y, money(d.total_ded.ytd), bold, size, "right", key="total_ded:ytd")
     y -= step * 2
 
-    # ---- net
     nsize = size + 2
     if tpl == "A":
         c.setFillColorRGB(0.92, 0.94, 0.97)
