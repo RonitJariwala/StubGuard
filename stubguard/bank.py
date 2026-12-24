@@ -1,42 +1,46 @@
 """Bank statement parsing and checks."""
+
 from __future__ import annotations
 
+import contextlib
+import itertools
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Optional
 
 from .extract import DATE_RE, group_lines, parse_date, parse_number, split_segments, visible_words
 from .models import Finding, Word
 
 TOL = 0.015
-SUMMARY = {"opening": ("beginning balance", "opening balance", "previous balance"),
-           "deposits": ("total deposits", "deposits and credits", "total credits"),
-           "withdrawals": ("total withdrawals", "withdrawals and debits", "total debits"),
-           "closing": ("ending balance", "closing balance", "new balance")}
+SUMMARY = {
+    "opening": ("beginning balance", "opening balance", "previous balance"),
+    "deposits": ("total deposits", "deposits and credits", "total credits"),
+    "withdrawals": ("total withdrawals", "withdrawals and debits", "total debits"),
+    "closing": ("ending balance", "closing balance", "new balance"),
+}
 
 
 @dataclass
 class Txn:
-    day: Optional[date]
+    day: date | None
     desc: str
-    withdrawal: Optional[float]
-    deposit: Optional[float]
-    balance: Optional[float]
-    boxes: dict = field(default_factory=dict)      # column -> [x0, top, x1, bottom]
+    withdrawal: float | None
+    deposit: float | None
+    balance: float | None
+    boxes: dict = field(default_factory=dict)  # column -> [x0, top, x1, bottom]
 
 
 @dataclass
 class BankStatement:
-    bank: Optional[str] = None
-    holder: Optional[str] = None
-    period_start: Optional[date] = None
-    period_end: Optional[date] = None
-    opening: Optional[float] = None
-    deposits: Optional[float] = None
-    withdrawals: Optional[float] = None
-    closing: Optional[float] = None
+    bank: str | None = None
+    holder: str | None = None
+    period_start: date | None = None
+    period_end: date | None = None
+    opening: float | None = None
+    deposits: float | None = None
+    withdrawals: float | None = None
+    closing: float | None = None
     txns: list[Txn] = field(default_factory=list)
     summary_boxes: dict = field(default_factory=dict)
     extraction_method: str = "text-layer"
@@ -67,7 +71,7 @@ def parse_statement(words: list[Word], method: str = "text-layer") -> BankStatem
     tol = width * 0.025
     if lines:
         st.bank = " ".join(w.text for w in lines[0] if w.x0 < width * 0.5)
-    for line in lines[1:5]:                        # holder name: first left-side line without digits
+    for line in lines[1:5]:  # holder name: first left-side line without digits
         seg = split_segments(line)[0]
         name = " ".join(w.text for w in seg)
         if seg[0].x0 < width * 0.3 and not re.search(r"\d", name) and 2 <= len(name.split()) <= 4:
@@ -102,12 +106,9 @@ def parse_statement(words: list[Word], method: str = "text-layer") -> BankStatem
             day = None
             if st.period_end:
                 mo, dd = map(int, line[0].text.split("/"))
-                yr = st.period_end.year if mo <= st.period_end.month or not st.period_start \
-                    else st.period_start.year
-                try:
+                yr = st.period_end.year if mo <= st.period_end.month or not st.period_start else st.period_start.year
+                with contextlib.suppress(ValueError):
                     day = date(yr, mo, dd)
-                except ValueError:
-                    pass
             st.txns.append(Txn(day, desc, vals.get("wd"), vals.get("dep"), vals.get("bal"), boxes))
     return st
 
@@ -121,34 +122,50 @@ def run_bank_rules(st: BankStatement) -> list[Finding]:
     money = lambda v: f"${v:,.2f}"
     o, dep, wd, c = st.opening, st.deposits, st.withdrawals, st.closing
 
-    if None in (o, dep, wd, c):
+    if o is None or dep is None or wd is None or c is None:
         out.append(_f("bank.summary_equation", "skip", 0.0, "Summary totals not found"))
     elif abs(o + dep - wd - c) <= TOL:
-        out.append(_f("bank.summary_equation", "pass", 0.9, "Beginning balance + deposits - withdrawals = ending balance"))
+        out.append(
+            _f("bank.summary_equation", "pass", 0.9, "Beginning balance + deposits - withdrawals = ending balance")
+        )
     else:
-        out.append(_f("bank.summary_equation", "fail", 0.9,
-                      f"{money(o)} + {money(dep)} - {money(wd)} = {money(o + dep - wd)}, but the ending "
-                      f"balance shows {money(c)}", boxes=[st.summary_boxes.get("closing")]))
+        out.append(
+            _f(
+                "bank.summary_equation",
+                "fail",
+                0.9,
+                f"{money(o)} + {money(dep)} - {money(wd)} = {money(o + dep - wd)}, but the ending "
+                f"balance shows {money(c)}",
+                boxes=[st.summary_boxes.get("closing")],
+            )
+        )
 
-    txns = [t for t in st.txns if t.balance is not None]
-    if not txns or o is None:
+    rows = [(t, t.balance) for t in st.txns if t.balance is not None]
+    if not rows or o is None:
         out.append(_f("bank.running_balance", "skip", 0.0, "Transactions not found"))
     else:
         prev, broken = o, []
-        for t in txns:
+        for t, bal in rows:
             expected = round(prev + (t.deposit or 0) - (t.withdrawal or 0), 2)
-            if abs(expected - t.balance) > TOL:
+            if abs(expected - bal) > TOL:
                 broken.append((t, expected))
-            prev = t.balance
+            prev = bal
         if broken:
             t, exp = broken[0]
             amount_box = t.boxes.get("dep") or t.boxes.get("wd")
-            out.append(_f("bank.running_balance", "fail", 0.95,
-                          f"The running balance breaks on {t.day:%m/%d} ({t.desc[:40]}): the previous balance "
-                          f"plus this transaction is {money(exp)}, but the row shows {money(t.balance)}",
-                          rows=len(broken), boxes=[b for b in (amount_box, t.boxes.get("bal")) if b]))
+            out.append(
+                _f(
+                    "bank.running_balance",
+                    "fail",
+                    0.95,
+                    f"The running balance breaks on {t.day:%m/%d} ({t.desc[:40]}): the previous balance "
+                    f"plus this transaction is {money(exp)}, but the row shows {money(t.balance)}",
+                    rows=len(broken),
+                    boxes=[b for b in (amount_box, t.boxes.get("bal")) if b],
+                )
+            )
         else:
-            out.append(_f("bank.running_balance", "pass", 0.95, f"All {len(txns)} running balances reconcile"))
+            out.append(_f("bank.running_balance", "pass", 0.95, f"All {len(rows)} running balances reconcile"))
 
     if st.txns and dep is not None and wd is not None:
         sd = round(sum(t.deposit or 0 for t in st.txns), 2)
@@ -159,23 +176,37 @@ def run_bank_rules(st: BankStatement) -> list[Finding]:
         if abs(sw - wd) > TOL:
             bad.append(f"withdrawals add up to {money(sw)} but the total shows {money(wd)}")
         if bad:
-            out.append(_f("bank.totals", "fail", 0.85, "Totals don't match the transactions: " + "; ".join(bad),
-                          boxes=[b for k, b in st.summary_boxes.items() if k in ("deposits", "withdrawals")]))
+            out.append(
+                _f(
+                    "bank.totals",
+                    "fail",
+                    0.85,
+                    "Totals don't match the transactions: " + "; ".join(bad),
+                    boxes=[b for k, b in st.summary_boxes.items() if k in ("deposits", "withdrawals")],
+                )
+            )
         else:
             out.append(_f("bank.totals", "pass", 0.85, "Deposit and withdrawal totals match the transactions"))
 
-    if txns and c is not None:
-        if abs(txns[-1].balance - c) <= TOL:
+    if rows and c is not None:
+        last_balance = rows[-1][1]
+        if abs(last_balance - c) <= TOL:
             out.append(_f("bank.ending_matches_last_row", "pass", 0.8, "Ending balance matches the last transaction"))
         else:
-            out.append(_f("bank.ending_matches_last_row", "fail", 0.8,
-                          f"The last transaction leaves {money(txns[-1].balance)}, but the ending balance is {money(c)}",
-                          boxes=[st.summary_boxes.get("closing")]))
+            out.append(
+                _f(
+                    "bank.ending_matches_last_row",
+                    "fail",
+                    0.8,
+                    f"The last transaction leaves {money(last_balance)}, but the ending balance is {money(c)}",
+                    boxes=[st.summary_boxes.get("closing")],
+                )
+            )
 
     days = [t.day for t in st.txns if t.day]
     if days and st.period_start and st.period_end:
         outside = [d for d in days if not st.period_start <= d <= st.period_end]
-        unsorted = any(b < a for a, b in zip(days, days[1:]))
+        unsorted = any(b < a for a, b in itertools.pairwise(days))
         if outside or unsorted:
             why = []
             if outside:
@@ -201,12 +232,20 @@ def analyze_statement(path: Path, words: list[Word], method: str = "text-layer")
     f2, metrics = run_forensics(path, words, method)
     findings += f2
     heur = heuristic_score(findings)
-    score = int(round(heur * 100))
+    score = round(heur * 100)
     band = next(b for t, b in BANDS if score >= t)
     if not st.txns:
         band = "review" if band == "low" else band
-        findings.append(Finding("extraction.coverage", "extraction", "warn", 0.0,
-                                "Couldn't read the transactions; review this statement manually", {}))
+        findings.append(
+            Finding(
+                "extraction.coverage",
+                "extraction",
+                "warn",
+                0.0,
+                "Couldn't read the transactions; review this statement manually",
+                {},
+            )
+        )
     metrics.update(doc_type="bank_statement", transactions=len(st.txns), verification="skip")
     report = Report(str(path), score, band, findings, st, heur, None, metrics)
     metrics["highlights"] = highlights(report, words)

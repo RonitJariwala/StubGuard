@@ -1,0 +1,79 @@
+{
+ "A": {
+  "fields": {
+   "gross pay": 1.0,
+   "net pay": 1.0,
+   "total deductions": 1.0,
+   "YTD gross and net": 1.0,
+   "each tax line": 1.0,
+   "pay date and period": 1.0,
+   "pay frequency": 1.0,
+   "work state": 1.0,
+   "employer EIN": 1.0,
+   "employee ID and name": 1.0
+  },
+  "false_positives": 0.03333333333333333
+ },
+ "B": {
+  "fields": {
+   "gross pay": 1.0,
+   "net pay": 1.0,
+   "total deductions": 1.0,
+   "YTD gross and net": 1.0,
+   "each tax line": 1.0,
+   "pay date and period": 1.0,
+   "pay frequency": 1.0,
+   "work state": 1.0,
+   "employer EIN": 1.0,
+   "employee ID and name": 1.0
+  },
+  "false_positives": 0.0
+ },
+ "C": {
+  "fields": {
+   "gross pay": 1.0,
+   "net pay": 1.0,
+   "total deductions": 1.0,
+   "YTD gross and net": 1.0,
+   "each tax line": 1.0,
+   "pay date and period": 1.0,
+   "pay frequency": 1.0,
+   "work state": 1.0,
+   "employer EIN": 1.0,
+   "employee ID and name": 1.0
+  },
+  "false_positives": 0.0
+ },
+ "D": {
+  "fields": {
+   "gross pay": 0.0,
+   "net pay": 0.0,
+   "total deductions": 0.0,
+   "YTD gross and net": 0.0,
+   "each tax line": 0.0,
+   "pay date and period": 0.0,
+   "pay frequency": 1.0,
+   "work state": 1.0,
+   "employer EIN": 0.0,
+   "employee ID and name": 0.0
+  },
+  "false_positives": 1.0,
+  "detected": 1.0
+ },
+ "E": {
+  "fields": {
+   "gross pay": 1.0,
+   "net pay": 1.0,
+   "total deductions": 0.0,
+   "YTD gross and net": 1.0,
+   "each tax line": 0.0,
+   "pay date and period": 0.0,
+   "pay frequency": 1.0,
+   "work state": 1.0,
+   "employer EIN": 0.0,
+   "employee ID and name": 0.0
+  },
+  "false_positives": 1.0,
+  "detected": 0.98
+ }
+}

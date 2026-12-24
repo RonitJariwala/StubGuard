@@ -1,7 +1,6 @@
 import random
 from datetime import date
 
-import pandas as pd
 import pytest
 
 from stubguard import feedback
@@ -78,11 +77,20 @@ def test_bank_parser_reads_everything(tmp_path):
 def test_crosscheck_finds_missing_deposit():
     from stubguard.bank import BankStatement, Txn
     from stubguard.models import LineItem, PayStub
+
     stub = PayStub(employee="Ana R. Diaz", pay_date=date(2026, 4, 10), net=LineItem("Net", 1500.00))
-    ok = BankStatement(holder="Ana Diaz", period_start=date(2026, 4, 1), period_end=date(2026, 4, 30),
-                       txns=[Txn(date(2026, 4, 10), "DIRECT DEP", None, 1500.00, 2000.0)])
-    missing = BankStatement(holder="Ana Diaz", period_start=date(2026, 4, 1), period_end=date(2026, 4, 30),
-                            txns=[Txn(date(2026, 4, 3), "RENT", 900.0, None, 100.0)])
+    ok = BankStatement(
+        holder="Ana Diaz",
+        period_start=date(2026, 4, 1),
+        period_end=date(2026, 4, 30),
+        txns=[Txn(date(2026, 4, 10), "DIRECT DEP", None, 1500.00, 2000.0)],
+    )
+    missing = BankStatement(
+        holder="Ana Diaz",
+        period_start=date(2026, 4, 1),
+        period_end=date(2026, 4, 30),
+        txns=[Txn(date(2026, 4, 3), "RENT", 900.0, None, 100.0)],
+    )
     other = BankStatement(holder="Sam Lee", period_start=date(2026, 4, 1), period_end=date(2026, 4, 30))
     res = paychecks_vs_deposits([("stub", stub)], [("ok", ok), ("missing", missing), ("other", other)])
     assert [(r["statement"], r["status"]) for r in res] == [("ok", "pass"), ("missing", "fail")]
@@ -91,9 +99,9 @@ def test_crosscheck_finds_missing_deposit():
 
 def test_feedback_roundtrip(tmp_path):
     path = tmp_path / "decisions.csv"
-    feats = {n: 0.0 for n in feature_names()}
+    feats = dict.fromkeys(feature_names(), 0.0)
     feedback.save(feats, 1, "abc", 80, path)
-    feedback.save(feats, 0, "abc", 80, path)       # reviewer changed their mind
+    feedback.save(feats, 0, "abc", 80, path)  # reviewer changed their mind
     feedback.save(feats, 1, "def", 95, path)
     df = feedback.load(path)
     assert len(df) == 2

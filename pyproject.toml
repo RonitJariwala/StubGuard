@@ -1,0 +1,38 @@
+[project]
+name = "stubguard"
+version = "2.1.0"
+description = "Explainable detection of altered and AI-generated pay stubs and bank statements"
+requires-python = ">=3.10"
+readme = "README.md"
+license = { text = "MIT" }
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["frontend", "data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF"]
+ignore = [
+  "E731",   # small lambdas read fine here
+  "SIM108", # ternaries aren't always clearer
+  "RUF001", "RUF002", "RUF003",  # dashes and arrows in user-facing text are intentional
+]
+
+[tool.ruff.lint.per-file-ignores]
+"app.py" = ["B008"]      # FastAPI's File(...) and Form(...) defaults are the framework's pattern
+"scripts/*" = ["E402"]
+"tests/*" = ["E402"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["stubguard", "app.py"]
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,4 +1,5 @@
 """Write the demo documents in samples/."""
+
 from __future__ import annotations
 
 import random
@@ -8,8 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from stubguard.verify import Registry  # noqa: E402
-from synth.forge import FORGERIES, make_genuine  # noqa: E402
+from stubguard.verify import Registry
+from synth.forge import FORGERIES, make_genuine
 
 OUT = Path(__file__).resolve().parent.parent / "samples"
 MAX_DATE = date(2026, 12, 16)
@@ -45,7 +46,7 @@ def main():
             truths.append(meta["truth"])
         print("wrote", name)
     truths.append(make_case())
-    make_pair()            # this employer is deliberately left out of the registry
+    make_pair()  # this employer is deliberately left out of the registry
     make_bank()
     truths.append(make_scans())
     Registry.from_truths(truths).save(OUT / "registry.json")
@@ -116,22 +117,25 @@ def make_pair():
         later = simulate(prof, 2026, k + 1, rng)
         rng.setstate(state)
         fake = simulate(copy.deepcopy(prof), 2026, k + 1, rng, salary_override=prof.annual_salary * 1.6)
-        for f, r in zip(fake.earnings + fake.deductions, later.earnings + later.deductions):
+        for f, r in zip(fake.earnings + fake.deductions, later.earnings + later.deductions, strict=False):
             f.ytd = r.ytd
         for key in ("gross", "total_ded", "net"):
             getattr(fake, key).ytd = getattr(later, key).ytd
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory():
             save(fake, "pair_later_pay_stub_raised.pdf")
             if analyze_file(OUT / "pair_later_pay_stub_raised.pdf").risk_score < 30:
                 save(earlier, "pair_earlier_pay_stub.pdf")
-                print(f"wrote pair_earlier_pay_stub.pdf ({earlier.pay_date}), "
-                      f"pair_later_pay_stub_raised.pdf ({fake.pay_date}), seed {seed}")
+                print(
+                    f"wrote pair_earlier_pay_stub.pdf ({earlier.pay_date}), "
+                    f"pair_later_pay_stub_raised.pdf ({fake.pay_date}), seed {seed}"
+                )
                 return
     raise RuntimeError("no low-scoring pair found")
 
 
 def make_bank():
     from synth import bank
+
     pdf, _ = first(lambda r, y, m: bank.make_genuine(r, y, 9), {"variant": "bank_download"}, seed=300)
     (OUT / "genuine_bank_statement.pdf").write_bytes(pdf)
     pdf, _ = first(lambda r, y, m: bank.forge_deposit_overlay(r, y, 8), {}, seed=301)
@@ -163,11 +167,11 @@ def make_scans():
     x1, base = p.x * scale, (792 - p.y) * scale
     draw.rectangle([x1 - 130, base - p.size * scale - 4, x1 + 4, base + 6], fill="white")
     new = f"{d.net.current * 1.8:,.2f}"
-    draw.text((x1 - draw.textlength(new, font=font), base - p.size * scale * 0.95), new,
-              fill="black", font=font)
+    draw.text((x1 - draw.textlength(new, font=font), base - p.size * scale * 0.95), new, fill="black", font=font)
     im.save(OUT / "forged_scan_net_pay_painted.jpg", quality=95)
     print("wrote genuine_scan.jpg, forged_scan_net_pay_painted.jpg")
     from synth.forge import truth
+
     return truth(d)
 
 

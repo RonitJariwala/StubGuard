@@ -1,19 +1,26 @@
 """Payroll simulation so genuine stubs are consistent. Withholding is simplified."""
+
 from __future__ import annotations
 
 import calendar
 import random
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Optional
 
 from stubguard import constants as C
 
 from . import people
 
 # simplified 2026 single-filer brackets
-BRACKETS = [(12_400, 0.10), (50_400, 0.12), (105_700, 0.22), (201_775, 0.24),
-            (256_225, 0.32), (640_600, 0.35), (float("inf"), 0.37)]
+BRACKETS = [
+    (12_400, 0.10),
+    (50_400, 0.12),
+    (105_700, 0.22),
+    (201_775, 0.24),
+    (256_225, 0.32),
+    (640_600, 0.35),
+    (float("inf"), 0.37),
+]
 STD_DEDUCTION = 16_100
 
 
@@ -27,14 +34,14 @@ class Profile:
     ssn_last4: str
     address: str
     state: str
-    pay_type: str                 # salary | hourly
+    pay_type: str  # salary | hourly
     frequency: str
     annual_salary: float = 0.0
     hourly_rate: float = 0.0
     k401_pct: float = 0.0
     health_per_period: float = 0.0
-    fit_factor: float = 1.0       # W-4 variation
-    hire_period: int = 1          # 1 = full year
+    fit_factor: float = 1.0  # W-4 variation
+    hire_period: int = 1  # 1 = full year
     pay_lag_days: int = 5
 
 
@@ -43,8 +50,8 @@ class Line:
     key: str
     current: float
     ytd: float
-    rate: Optional[float] = None
-    hours: Optional[float] = None
+    rate: float | None = None
+    hours: float | None = None
 
 
 @dataclass
@@ -67,12 +74,18 @@ def random_profile(rng: random.Random) -> Profile:
     pay_type = rng.choice(["salary", "hourly", "hourly"])
     freq = rng.choices(["weekly", "biweekly", "semimonthly", "monthly"], [2, 5, 2, 1])[0]
     return Profile(
-        employer=people.employer(rng), employer_addr=emp_addr, ein=people.ein(rng),
-        employee=people.person(rng), employee_id=f"{rng.randint(1000, 99999):06d}",
-        ssn_last4=f"{rng.randint(0, 9999):04d}", address=addr, state=state,
-        pay_type=pay_type, frequency=freq,
+        employer=people.employer(rng),
+        employer_addr=emp_addr,
+        ein=people.ein(rng),
+        employee=people.person(rng),
+        employee_id=f"{rng.randint(1000, 99999):06d}",
+        ssn_last4=f"{rng.randint(0, 9999):04d}",
+        address=addr,
+        state=state,
+        pay_type=pay_type,
+        frequency=freq,
         annual_salary=round(rng.uniform(32_000, 160_000), -2),
-        hourly_rate=rng.randrange(1500, 6000, 50) / 100,      # $0.50 steps
+        hourly_rate=rng.randrange(1500, 6000, 50) / 100,  # $0.50 steps
         k401_pct=rng.choice([0, 0, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10]),
         health_per_period=rng.choice([0, 0, round(rng.uniform(25, 260), 2)]),
         fit_factor=rng.uniform(0.6, 1.25),
@@ -93,7 +106,7 @@ def schedule(year: int, freq: str, lag: int = 5) -> list[tuple[date, date, date]
     if freq in ("weekly", "biweekly"):
         step = 7 if freq == "weekly" else 14
         d = date(year, 1, 2)
-        while d.weekday() != 4:          # first Friday from Jan 2
+        while d.weekday() != 4:  # first Friday from Jan 2
             d += timedelta(days=1)
         while d.year == year:
             end = d - timedelta(days=lag)
@@ -123,8 +136,9 @@ def federal_withholding(taxable_period: float, periods: int, factor: float) -> f
     return max(0.0, round(tax * factor / periods, 2))
 
 
-def simulate(profile: Profile, year: int, period_no: int, rng: random.Random,
-             salary_override: Optional[float] = None) -> StubData:
+def simulate(
+    profile: Profile, year: int, period_no: int, rng: random.Random, salary_override: float | None = None
+) -> StubData:
     sched = schedule(year, profile.frequency, profile.pay_lag_days)
     period_no = max(profile.hire_period, min(period_no, len(sched)))
     P = C.PERIODS_PER_YEAR[profile.frequency]
@@ -136,7 +150,7 @@ def simulate(profile: Profile, year: int, period_no: int, rng: random.Random,
     ytd: dict[str, float] = {}
     ytd_fica = 0.0
     cur: dict[str, Line] = {}
-    for i in range(profile.hire_period, period_no + 1):
+    for _i in range(profile.hire_period, period_no + 1):
         earn: list[Line] = []
         if profile.pay_type == "salary":
             earn.append(Line("salary", round(salary / P, 2), 0))
@@ -186,8 +200,7 @@ def simulate(profile: Profile, year: int, period_no: int, rng: random.Random,
 
     s, e, p = sched[period_no - 1]
     order = ["regular", "overtime", "salary", "bonus"]
-    earnings = sorted((cur[k] for k in cur if k.startswith("earn:")), key=lambda l: order.index(l.key))
+    earnings = sorted((cur[k] for k in cur if k.startswith("earn:")), key=lambda ln: order.index(ln.key))
     dorder = ["fit", "ss", "medicare", "sit", "k401", "health"]
     deductions = [cur[k] for k in dorder if k in cur]
-    return StubData(profile, s, e, p, period_no, earnings, deductions,
-                    cur["gross"], cur["total_ded"], cur["net"])
+    return StubData(profile, s, e, p, period_no, earnings, deductions, cur["gross"], cur["total_ded"], cur["net"])

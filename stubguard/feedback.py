@@ -1,4 +1,5 @@
 """Reviewer decisions saved for retraining. Stores check results only, never the document."""
+
 from __future__ import annotations
 
 import csv
@@ -22,8 +23,10 @@ def save(features: dict, label: int, file_hash: str, risk_score: int, path: str 
         w = csv.writer(fh)
         if new:
             w.writerow(FIELDS + names)
-        w.writerow([datetime.now().isoformat(timespec="seconds"), file_hash, int(label), risk_score]
-                   + [features.get(n, -1.0) for n in names])
+        w.writerow(
+            [datetime.now().isoformat(timespec="seconds"), file_hash, int(label), risk_score]
+            + [features.get(n, -1.0) for n in names]
+        )
 
 
 def load(path: str | Path = DEFAULT) -> pd.DataFrame:

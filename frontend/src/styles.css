@@ -368,8 +368,8 @@ kbd {
 .meter { margin-top: .9rem; max-width: 420px; }
 .meter-bar { position: relative; display: flex; height: .6rem; border-radius: .3rem; }
 .meter-bar span { height: 100%; }
-.meter-bar span:first-child { border-radius: .3rem 0 0 .3rem; }
-.meter-bar span:nth-child(3) { border-radius: 0 .3rem .3rem 0; }
+.meter-bar span.seg-low { border-radius: .3rem 0 0 .3rem; }
+.meter-bar span.seg-high { border-radius: 0 .3rem .3rem 0; }
 .meter-marker {
   position: absolute; top: -.35rem; width: 3px; height: 1.3rem; background: var(--ink); border-radius: 2px;
   transform: translateX(-1.5px); transition: left .7s cubic-bezier(.2, .8, .2, 1);
@@ -685,3 +685,35 @@ tbody tr:last-child td { border-bottom: 0; }
   .band-row, .glossary > div { grid-template-columns: 1fr; gap: .2rem; }
   .example { display: none; }
 }
+
+/* queue table cells and summary */
+.queue td.doc-name { font-weight: 600; }
+.queue td.kind-cell { white-space: nowrap; }
+.queue td.reason-cell { min-width: 240px; }
+.queue-summary { margin-bottom: .6rem; }
+.queue-summary strong { color: var(--ink); }
+.cross > p { max-width: 70ch; }
+
+/* named layout helpers (formerly inline styles) */
+.seg-low { width: 30%; } .seg-review { width: 40%; } .seg-high { width: 30%; }
+.meter-bar .seg-low { background: var(--meter-low); }
+.meter-bar .seg-review { background: var(--meter-review); }
+.meter-bar .seg-high { background: var(--meter-high); }
+.compare-label.start { left: .5rem; }
+.compare-label.end { right: .5rem; }
+.decision-error { margin-top: .75rem; }
+.txn-table { max-height: 420px; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+.stack.tight { gap: 1rem; }
+.note { color: var(--slate); font-size: .875rem; }
+.status-cell { white-space: nowrap; font-weight: 600; }
+.nowrap { white-space: nowrap; }
+.contents { display: contents; }
+.menu-anchor { position: relative; }
+.error.banner { margin-bottom: 1.5rem; }
+.sk-page { height: 62vh; } .sk-verdict { height: 7rem; } .sk-tabs { height: 3rem; } .sk-list { height: 10rem; }
+.loading-stack { display: grid; gap: 1rem; align-content: start; }
+.recent-bar { margin-bottom: 1rem; }
+.drop-icon { color: var(--civic); }
+.section-title { margin-bottom: 1rem; }
+.sample-note { margin-top: 1.25rem; }

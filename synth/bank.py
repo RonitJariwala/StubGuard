@@ -1,4 +1,5 @@
 """Synthetic bank statements and forged versions."""
+
 from __future__ import annotations
 
 import calendar
@@ -10,14 +11,21 @@ from datetime import date, datetime, timedelta
 from reportlab.lib.pagesizes import letter
 
 from . import people
-from .forge import (BROWSER, EDITORS, build_overlay, incremental_replace, incremental_resave,
-                    set_meta)
+from .forge import BROWSER, EDITORS, build_overlay, incremental_replace, incremental_resave, set_meta
 from .render import Page, money
 
 BANKS = ["Harborview Community Bank", "Granite State Credit Union", "Pinecrest Savings Bank"]
 BANK_PRODUCER = "eStatement Server 6.1"
-STORES = ["FRESHMART", "QUICKSTOP FUEL", "CORNER PHARMACY", "VALUE GROCERS", "CITY TRANSIT",
-          "HOME SUPPLY CO", "BURGER BARN", "BOOK NOOK"]
+STORES = [
+    "FRESHMART",
+    "QUICKSTOP FUEL",
+    "CORNER PHARMACY",
+    "VALUE GROCERS",
+    "CITY TRANSIT",
+    "HOME SUPPLY CO",
+    "BURGER BARN",
+    "BOOK NOOK",
+]
 W, H = letter
 
 
@@ -25,7 +33,7 @@ W, H = letter
 class Txn:
     day: date
     desc: str
-    amount: float          # deposits positive, withdrawals negative
+    amount: float  # deposits positive, withdrawals negative
     balance: float = 0.0
 
 
@@ -59,8 +67,9 @@ class Statement:
             t.balance = bal
 
 
-def simulate(rng: random.Random, year: int, month: int, paychecks: list | None = None,
-             holder: str | None = None) -> Statement:
+def simulate(
+    rng: random.Random, year: int, month: int, paychecks: list | None = None, holder: str | None = None
+) -> Statement:
     """paychecks: optional [(date, amount, employer)] to match a person's pay stubs."""
     last = calendar.monthrange(year, month)[1]
     start, end = date(year, month, 1), date(year, month, last)
@@ -75,21 +84,36 @@ def simulate(rng: random.Random, year: int, month: int, paychecks: list | None =
         while d.weekday() != 4:
             d += timedelta(days=1)
         d += timedelta(days=7 * rng.randint(0, 1))
-        while d <= end:                                  # biweekly paychecks
+        while d <= end:  # biweekly paychecks
             txns.append(Txn(d, f"DIRECT DEP {employer} PAYROLL", round(net + rng.uniform(-40, 40), 2)))
             d += timedelta(days=14)
     txns.append(Txn(date(year, month, rng.randint(1, 3)), "ONLINE PMT RENT", -round(rng.uniform(700, 1900), 2)))
     txns.append(Txn(date(year, month, rng.randint(5, 12)), "CITY POWER AUTOPAY", -round(rng.uniform(45, 160), 2)))
     txns.append(Txn(date(year, month, rng.randint(13, 20)), "MOBILE WIRELESS AUTOPAY", -round(rng.uniform(35, 90), 2)))
     for _ in range(rng.randint(8, 14)):
-        txns.append(Txn(date(year, month, rng.randint(1, last)), f"POS PURCHASE {rng.choice(STORES)}",
-                        -round(rng.uniform(4, 140), 2)))
+        txns.append(
+            Txn(
+                date(year, month, rng.randint(1, last)),
+                f"POS PURCHASE {rng.choice(STORES)}",
+                -round(rng.uniform(4, 140), 2),
+            )
+        )
     for _ in range(rng.randint(0, 2)):
-        txns.append(Txn(date(year, month, rng.randint(1, last)), "ATM WITHDRAWAL", -float(rng.choice([20, 40, 60, 100]))))
+        txns.append(
+            Txn(date(year, month, rng.randint(1, last)), "ATM WITHDRAWAL", -float(rng.choice([20, 40, 60, 100])))
+        )
     txns.sort(key=lambda t: t.day)
     addr, _ = people.address(rng)
-    st = Statement(rng.choice(BANKS), holder or people.person(rng), addr, f"XXXX-{rng.randint(1000, 9999)}",
-                   start, end, round(rng.uniform(300, 3500), 2), txns)
+    st = Statement(
+        rng.choice(BANKS),
+        holder or people.person(rng),
+        addr,
+        f"XXXX-{rng.randint(1000, 9999)}",
+        start,
+        end,
+        round(rng.uniform(300, 3500), 2),
+        txns,
+    )
     st.rebalance()
     return st
 
@@ -108,8 +132,12 @@ def render(st: Statement, overrides: dict | None = None):
 
     c.setFillColorRGB(0.93, 0.95, 0.97)
     c.rect(30, 630, W - 60, 70, fill=1, stroke=0)
-    rows = [("Beginning Balance", st.opening, "sum:opening"), ("Total Deposits", st.deposits, "sum:deposits"),
-            ("Total Withdrawals", st.withdrawals, "sum:withdrawals"), ("Ending Balance", st.closing, "sum:closing")]
+    rows = [
+        ("Beginning Balance", st.opening, "sum:opening"),
+        ("Total Deposits", st.deposits, "sum:deposits"),
+        ("Total Withdrawals", st.withdrawals, "sum:withdrawals"),
+        ("Ending Balance", st.closing, "sum:closing"),
+    ]
     for i, (label, val, key) in enumerate(rows):
         y = 684 - i * 15
         pg.text(40, y, label, fb if i == 3 else f, 9)

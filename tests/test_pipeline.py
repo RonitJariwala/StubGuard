@@ -1,4 +1,5 @@
 """End-to-end tests (rules + forensics, no ML)."""
+
 import random
 from datetime import date
 from pathlib import Path
@@ -83,6 +84,7 @@ def test_flagged_reasons_have_highlights(tmp_path):
 
 def test_previous_revision_bytes(tmp_path):
     from stubguard.forensics import previous_revision_bytes
+
     rng = random.Random(5)
     for _ in range(50):
         pdf, meta = FORGERIES["clean_edit"](rng, 2026, MAX)

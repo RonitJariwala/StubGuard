@@ -30,7 +30,7 @@ is trained and tested on both lowered and raised income.
 
 | Layer | What it checks |
 |---|---|
-| **Extraction** | PDF text layer with fonts and positions; Tesseract OCR for photos and scans; optional vision LLM for unfamiliar layouts, prompted to transcribe rather than "fix" numbers |
+| **Extraction** | PDF text layer with fonts and positions, read by column headers ("Current", "This Period", "YTD") rather than fixed positions; Tesseract OCR for photos and scans; optional vision LLM, prompted to transcribe rather than "fix" numbers |
 | **Rules** | Pay stubs: arithmetic, Social Security 6.2% and Medicare 1.45%, no state tax in no-tax states, YTD vs. paydays elapsed, the annual Social Security cap, pay dates, EIN prefixes. Bank statements: every running balance, totals, ending balance, dates |
 | **Forensics** | Recovers the **previous saved version** inside an edited PDF and diffs the amounts; text drawn over hidden text; white boxes over retyped values; off-font, off-size or misaligned amounts; editor metadata (weak) |
 | **ML** | Gradient-boosted classifier over all pay stub signals, blended 50/50 with the rule score |
@@ -39,7 +39,7 @@ is trained and tested on both lowered and raised income.
 
 ## The website
 
-A React frontend talking to a FastAPI backend, built for the person who actually decides: a benefits
+A React and TypeScript frontend talking to a FastAPI backend, built for the person who actually decides: a benefits
 caseworker.
 
 - **Evidence on the page.** Every reason is numbered and marked on the document. Hover a reason to
@@ -85,7 +85,7 @@ python app.py                            # then open http://localhost:8000
 python -m stubguard.analyze samples/*.pdf                                # command line
 python -m stubguard.analyze stub.pdf --registry samples/registry.json    # with employer records
 python -m stubguard.analyze stub.pdf --json                              # full report
-pytest                                                                   # 75 tests
+pytest                                                                   # 130 tests
 ```
 
 The built website is committed in `frontend/dist`, so Node isn't needed to run it. To change the UI:
@@ -158,6 +158,24 @@ Bank statements ([reports/bank_evaluation.md](reports/bank_evaluation.md)): 0% f
 retyped deposits and 100% of edits that kept their history caught. Statements that were re-balanced and
 flattened are consistent on their own; the cross-document check catches them when pay stubs are provided.
 
+## Reading layouts it has never seen
+
+The training data uses three layouts. To test whether StubGuard works beyond them, I designed two more
+that mimic real payroll systems and are never trained on: side-by-side earnings and deduction tables,
+labels printed above their values, dollar signs, deductions written as "312.45-", month-name dates,
+two-digit years, "Last, First" names, hours before rate, and labels like "Federal W/H" or "FICA - Soc Sec".
+
+| On the two unfamiliar layouts | Old reader | New reader |
+|---|---|---|
+| Fields read correctly (pay, taxes, YTD, dates, EIN, IDs) | 0% on most fields | 100% on every field |
+| Genuine stubs wrongly flagged | 100% | 0% |
+| Forgeries flagged | meaningless (everything was) | 90% and 92% |
+
+The new reader finds column headers and assigns each number to the column it sits under, splits lines
+into several label-and-value groups so side-by-side tables work, and pairs labels with values printed
+below them. Full table: [reports/layouts.md](reports/layouts.md). Reproduce with
+`python scripts/evaluate_layouts.py`.
+
 ## Red team
 
 I attacked the detector as an informed forger would ([docs/RED_TEAM.md](docs/RED_TEAM.md)). It found a
@@ -185,6 +203,47 @@ person's previous pay stub or the employer's records.
 - Reviewer decisions store check results only, never documents or personal details.
 - For government deployment, run extraction on-premises (swap `llm_extract.py` for a local model).
 - Validate on real, consented documents before any real-world use.
+
+## Security
+
+StubGuard processes files from untrusted people, so the server assumes any upload could be hostile.
+
+- **Isolation:** each document is analyzed in a separate worker process with a time limit. A file that
+  makes the PDF parser hang is stopped and its worker replaced; the server keeps running.
+- **Limits:** oversized uploads are refused before they're read; images over 40 million pixels
+  (decompression bombs) and absurdly large PDF pages are refused.
+- **Real file types:** the file's first bytes must match its extension, so a renamed program can't pose as a PDF.
+- **Headers:** a strict Content Security Policy (scripts only from the site itself), no framing,
+  no MIME sniffing, no referrer.
+- **Rate limiting** per client, and logs that record a document's hash, never its name or contents.
+- **Data:** results and page images are kept in a private cache directory, keyed by the file's hash,
+  and the oldest are removed automatically.
+
+Settings, all optional:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `STUBGUARD_MAX_MB` | 20 | Largest upload |
+| `STUBGUARD_TIMEOUT` | 30 | Seconds allowed per document |
+| `STUBGUARD_WORKERS` | up to 4 | Worker processes |
+| `STUBGUARD_RATE` | 120 | Checks per client per minute |
+| `STUBGUARD_CACHE_DIR` | system temp folder | Where results and page images are cached |
+| `STUBGUARD_CACHE_ITEMS` | 500 | How many documents to keep cached |
+
+## Development
+
+```bash
+pip install -r requirements-dev.txt      # ruff and mypy, pinned
+ruff check . && ruff format --check .    # lint and formatting
+mypy                                     # types
+pytest                                   # 130 Python tests
+
+cd frontend
+npm run typecheck && npm run lint        # TypeScript (strict) and ESLint
+npm test                                 # 20 frontend tests (Vitest)
+```
+
+CI runs all of these on every push. `pre-commit install` runs the Python checks before each commit.
 
 ## Run the demo online
 
@@ -214,15 +273,19 @@ stubguard/          the detector
   features.py       feature vector for the classifier
   analyze.py        scoring, banding, highlights, CLI
   constants.py      tax rates, wage bases, state lists (update yearly)
-synth/              synthetic data: payroll.py, render.py, forge.py, bank.py, generate.py
-scripts/            build_features, train, evaluate, evaluate_bank, red_team, make_samples
+  service.py        analysis as run inside an isolated worker process
+synth/              synthetic data: payroll.py, render.py, layouts.py (held-out layouts), forge.py, bank.py, generate.py
+scripts/            build_features, train, evaluate, evaluate_bank, evaluate_layouts, red_team, make_samples
 app.py              FastAPI server: the JSON API, and serves the website
-frontend/           React website (Vite); src/ is the code, dist/ is the built site
-tests/              75 tests, including the API
+frontend/           React + TypeScript website (Vite); src/ is the code, dist/ is the built site
+  src/types.ts      the API's response shapes, shared by every component
+  src/hooks/        batch queue logic, kept apart from the page that shows it
+tests/              130 Python tests: rules, reader, forensics, API and security
 samples/            demo documents and a demo payroll registry
 models/             trained classifier
 reports/, docs/     evaluation reports, red-team write-up, screenshots
-.github/workflows/  CI: builds the website and runs the tests on every push
+.github/workflows/  CI: lint, types and tests for Python and the website, then a build
+pyproject.toml      ruff, mypy and pytest settings
 Dockerfile          one image for the website, API and OCR
 render.yaml         one-click deploy on Render
 ```
@@ -230,7 +293,7 @@ render.yaml         one-click deploy on Render
 ## Roadmap
 
 - Validate on real, consented documents; test the image path on public tampering datasets such as DocTamper.
-- Cover more layouts via the vision extractor, and more documents (W-2s, benefit letters).
+- Test the reader on real, consented stubs from major payroll providers, and add more documents (W-2s, benefit letters).
 - Replace error level analysis with a trained image-manipulation detector.
 
 ## Notes

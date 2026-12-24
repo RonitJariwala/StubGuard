@@ -2,6 +2,7 @@
 
 Usage: python scripts/build_features.py --data data/synth --out data/features.csv
 """
+
 from __future__ import annotations
 
 import argparse
@@ -12,12 +13,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from stubguard.analyze import heuristic_score  # noqa: E402
-from stubguard.extract import extract  # noqa: E402
-from stubguard.features import build_features, feature_names  # noqa: E402
-from stubguard.forensics import run_forensics  # noqa: E402
-from stubguard.rules import run_rules  # noqa: E402
-from stubguard.verify import Registry, verify  # noqa: E402
+from stubguard.analyze import heuristic_score
+from stubguard.extract import extract
+from stubguard.features import build_features, feature_names
+from stubguard.forensics import run_forensics
+from stubguard.rules import run_rules
+from stubguard.verify import Registry, verify
 
 
 def featurize(path: Path, registry=None) -> tuple[dict, float, str]:
@@ -34,7 +35,8 @@ def main(argv=None):
     ap.add_argument("--out", default="data/features.csv")
     a = ap.parse_args(argv)
     data = Path(a.data)
-    labels = list(csv.DictReader(open(data / "labels.csv")))
+    with open(data / "labels.csv") as fh:
+        labels = list(csv.DictReader(fh))
     registry = Registry.load(data / "registry.json") if (data / "registry.json").exists() else None
     names = feature_names()
     t0 = time.time()

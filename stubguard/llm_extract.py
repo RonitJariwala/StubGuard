@@ -2,6 +2,7 @@
 
 Needs `pip install anthropic` and ANTHROPIC_API_KEY.
 """
+
 from __future__ import annotations
 
 import base64
@@ -10,7 +11,7 @@ import os
 import re
 from pathlib import Path
 
-from .extract import DEDUCTION_SYNONYMS, match_key, parse_date
+from .extract import DEDUCTION_KEYS, classify_label, parse_date
 from .models import LineItem, PayStub
 
 MODEL = os.environ.get("STUBGUARD_LLM_MODEL", "claude-sonnet-5-5")
@@ -35,8 +36,14 @@ Return ONLY a JSON object, no prose and no code fences, with this shape:
  "total_deductions": {"current": num|null, "ytd": num|null},
  "net": {"current": num|null, "ytd": num|null}}"""
 
-MEDIA = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg",
-         ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+MEDIA = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
 
 
 def stub_from_json(j: dict) -> PayStub:
@@ -50,10 +57,13 @@ def stub_from_json(j: dict) -> PayStub:
     for k in ("period_start", "period_end", "pay_date"):
         if j.get(k):
             setattr(s, k, parse_date(j[k]))
-    s.earnings = [LineItem(e.get("label", ""), e.get("current"), e.get("ytd"), e.get("rate"), e.get("hours"))
-                  for e in j.get("earnings") or []]
+    s.earnings = [
+        LineItem(e.get("label", ""), e.get("current"), e.get("ytd"), e.get("rate"), e.get("hours"))
+        for e in j.get("earnings") or []
+    ]
     for d in j.get("deductions") or []:
-        key = match_key(d.get("label", ""), DEDUCTION_SYNONYMS) or f"other:{d.get('label', '')}"
+        key = classify_label(d.get("label", ""))
+        key = key if key in DEDUCTION_KEYS else f"other:{d.get('label', '')}"
         s.deductions[key] = LineItem(d.get("label", ""), d.get("current"), d.get("ytd"))
     s.gross = item("Gross", j.get("gross"))
     s.total_deductions = item("Total deductions", j.get("total_deductions"))
@@ -74,10 +84,15 @@ def llm_extract(path: str | Path) -> PayStub:
     msg = client.messages.create(
         model=MODEL,
         max_tokens=2000,
-        messages=[{"role": "user", "content": [
-            {"type": kind, "source": {"type": "base64", "media_type": media, "data": data}},
-            {"type": "text", "text": PROMPT},
-        ]}],
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": kind, "source": {"type": "base64", "media_type": media, "data": data}},
+                    {"type": "text", "text": PROMPT},
+                ],
+            }
+        ],
     )
     text = "".join(b.text for b in msg.content if b.type == "text")
     text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()

@@ -2,6 +2,7 @@
 
 Usage: python -m synth.generate --out data/synth --genuine 600 --per-forgery 120
 """
+
 from __future__ import annotations
 
 import argparse
@@ -28,8 +29,7 @@ def main(argv=None):
     ap.add_argument("--per-forgery", type=int, default=150)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--coverage", type=float, default=0.75, help="share of employers in the payroll registry")
-    ap.add_argument("--max-date", default=date.today().isoformat(),
-                    help="latest pay date to generate (YYYY-MM-DD)")
+    ap.add_argument("--max-date", default=date.today().isoformat(), help="latest pay date to generate (YYYY-MM-DD)")
     a = ap.parse_args(argv)
 
     rng = random.Random(a.seed)
@@ -55,9 +55,17 @@ def main(argv=None):
         t = meta.get("truth")
         if t and covered(t["ein"], a.coverage):
             truths.append(t)
-        rows.append({"file": name, "label": meta["label"], "kind": meta["kind"],
-                     "variant": meta.get("variant", ""), "template": meta["template"],
-                     "tells": meta.get("tells", ""), "direction": meta.get("direction", "")})
+        rows.append(
+            {
+                "file": name,
+                "label": meta["label"],
+                "kind": meta["kind"],
+                "variant": meta.get("variant", ""),
+                "template": meta["template"],
+                "tells": meta.get("tells", ""),
+                "direction": meta.get("direction", ""),
+            }
+        )
         if (i + 1) % 200 == 0:
             print(f"  {i + 1}/{len(jobs)}")
 

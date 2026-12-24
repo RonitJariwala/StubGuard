@@ -1,4 +1,5 @@
 """Forensic checks: signs of how a file was made or edited."""
+
 from __future__ import annotations
 
 import io
@@ -7,7 +8,6 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from statistics import median
-from typing import Optional
 
 from . import constants as C
 from .extract import overlapping_pairs, parse_number, visible_words
@@ -23,28 +23,32 @@ def _box(w: Word) -> list[float]:
 
 
 def font_family(name: str) -> str:
-    name = name.split("+", 1)[-1]                       # drop subset prefix ABCDEF+
-    name = re.split(r"[-,]", name)[0]                   # drop -Bold, ,Italic
+    name = name.split("+", 1)[-1]  # drop subset prefix ABCDEF+
+    name = re.split(r"[-,]", name)[0]  # drop -Bold, ,Italic
     return name.lower().replace("mt", "").replace("ps", "").strip()
 
 
-def _pdf_date(s: Optional[str]) -> Optional[datetime]:
+def _pdf_date(s: str | None) -> datetime | None:
     if not s:
         return None
     m = re.match(r"D?:?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?", str(s))
     if not m:
         return None
-    parts = [int(p) if p else d for p, d in zip(m.groups(), (0, 1, 1, 0, 0, 0))]
+    parts = [int(p) if p else d for p, d in zip(m.groups(), (0, 1, 1, 0, 0, 0), strict=False)]
     try:
-        return datetime(*parts)
+        return datetime(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5])
     except ValueError:
         return None
 
 
 def classify_producer(producer: str, creator: str) -> str:
     """Producer wins over Creator, since editors usually only rewrite Producer."""
-    table = (("editor", C.EDITOR_MARKERS), ("wordproc", C.WORDPROC_MARKERS),
-             ("payroll", C.PAYROLL_MARKERS), ("browser", C.BROWSER_MARKERS))
+    table = (
+        ("editor", C.EDITOR_MARKERS),
+        ("wordproc", C.WORDPROC_MARKERS),
+        ("payroll", C.PAYROLL_MARKERS),
+        ("browser", C.BROWSER_MARKERS),
+    )
 
     def match(s: str):
         s = s.lower()
@@ -76,44 +80,76 @@ def pdf_structure(path: str | Path) -> tuple[list[Finding], dict]:
 
     findings = []
     if eof_count > 1:
-        findings.append(_f("forensics.incremental_updates", "warn", 0.25,
-                           f"File was saved {eof_count} times (incremental updates); the original "
-                           "version may differ from what is displayed", revisions=eof_count))
+        findings.append(
+            _f(
+                "forensics.incremental_updates",
+                "warn",
+                0.25,
+                f"File was saved {eof_count} times (incremental updates); the original "
+                "version may differ from what is displayed",
+                revisions=eof_count,
+            )
+        )
     else:
         findings.append(_f("forensics.incremental_updates", "pass", 0.25, "Single-save file"))
 
     if cat == "editor":
-        findings.append(_f("forensics.producer", "warn", 0.3,
-                           f"Last written by a PDF editor ({producer or creator})", producer=producer))
+        findings.append(
+            _f(
+                "forensics.producer",
+                "warn",
+                0.3,
+                f"Last written by a PDF editor ({producer or creator})",
+                producer=producer,
+            )
+        )
     elif cat == "wordproc":
-        findings.append(_f("forensics.producer", "warn", 0.25,
-                           f"Made with a word processor ({producer or creator}), not payroll software",
-                           producer=producer))
+        findings.append(
+            _f(
+                "forensics.producer",
+                "warn",
+                0.25,
+                f"Made with a word processor ({producer or creator}), not payroll software",
+                producer=producer,
+            )
+        )
     elif cat == "missing":
         findings.append(_f("forensics.producer", "warn", 0.15, "No producer metadata (often stripped)"))
     else:
         findings.append(_f("forensics.producer", "pass", 0.3, f"Producer: {producer or creator} ({cat})"))
 
     if gap_h is not None and gap_h > 1:
-        findings.append(_f("forensics.modified_after_creation", "warn", 0.2,
-                           f"Modified {gap_h:.0f} hours after it was created", hours=round(gap_h, 1)))
+        findings.append(
+            _f(
+                "forensics.modified_after_creation",
+                "warn",
+                0.2,
+                f"Modified {gap_h:.0f} hours after it was created",
+                hours=round(gap_h, 1),
+            )
+        )
     else:
         findings.append(_f("forensics.modified_after_creation", "pass", 0.2, "No later modification date"))
     if has_xmp_history:
         findings.append(_f("forensics.xmp_history", "warn", 0.2, "XMP edit history present"))
 
-    metrics = {"eof_count": eof_count, "producer": producer, "creator": creator,
-               "producer_category": cat, "mod_gap_hours": gap_h}
+    metrics = {
+        "eof_count": eof_count,
+        "producer": producer,
+        "creator": creator,
+        "producer_category": cat,
+        "mod_gap_hours": gap_h,
+    }
     return findings, metrics
 
 
-def previous_revision_bytes(raw: bytes) -> Optional[bytes]:
+def previous_revision_bytes(raw: bytes) -> bytes | None:
     """First saved revision of an incrementally saved PDF, or None."""
     ends = [m.end() for m in re.finditer(rb"%%EOF\r?\n?", raw)]
-    return raw[:ends[0]] if len(ends) >= 2 else None
+    return raw[: ends[0]] if len(ends) >= 2 else None
 
 
-def previous_revision_diff(path: str | Path) -> Optional[dict]:
+def previous_revision_diff(path: str | Path) -> dict | None:
     """Compare amounts in the first saved revision with the current file."""
     import pdfplumber
 
@@ -133,8 +169,7 @@ def previous_revision_diff(path: str | Path) -> Optional[dict]:
     changes, unmatched_after = [], list(after)
     for b in before:
         # same row and right edge = same field
-        same = [a for a in unmatched_after
-                if abs(a.top - b["top"]) < 3 and abs(a.x1 - b["x1"]) < 12]
+        same = [a for a in unmatched_after if abs(a.top - b["top"]) < 3 and abs(a.x1 - b["x1"]) < 12]
         if same:
             a = same[0]
             unmatched_after.remove(a)
@@ -161,14 +196,20 @@ def white_boxes_over_text(path: str | Path, words: list[Word]) -> list[dict]:
         if not vals or min(float(v) for v in vals) < 0.97:
             continue
         w, h = r["x1"] - r["x0"], r["bottom"] - r["top"]
-        if w > 300 or h > 40:      # skip page backgrounds
+        if w > 300 or h > 40:  # skip page backgrounds
             continue
-        covered = [wd.text for wd in words
-                   if wd.x0 >= r["x0"] - 1 and wd.x1 <= r["x1"] + 1
-                   and wd.top >= r["top"] - 1 and wd.bottom <= r["bottom"] + 1]
+        covered = [
+            wd.text
+            for wd in words
+            if wd.x0 >= r["x0"] - 1 and wd.x1 <= r["x1"] + 1 and wd.top >= r["top"] - 1 and wd.bottom <= r["bottom"] + 1
+        ]
         if covered:
-            hits.append({"box": [round(r["x0"], 1), round(r["top"], 1), round(r["x1"], 1),
-                                 round(r["bottom"], 1)], "covered_text": covered[:4]})
+            hits.append(
+                {
+                    "box": [round(r["x0"], 1), round(r["top"], 1), round(r["x1"], 1), round(r["bottom"], 1)],
+                    "covered_text": covered[:4],
+                }
+            )
     return hits
 
 
@@ -176,12 +217,20 @@ def text_layer(words: list[Word]) -> tuple[list[Finding], dict]:
     findings: list[Finding] = []
     pairs = overlapping_pairs(words)
     if pairs:
-        ex = [f"'{b.text}' drawn over '{a.text}'" if b.order > a.order else
-              f"'{a.text}' drawn over '{b.text}'" for a, b in pairs[:3]]
-        findings.append(_f("forensics.text_over_text", "fail", 0.9,
-                           f"{len(pairs)} place(s) where new text sits on top of existing text: "
-                           + "; ".join(ex), count=len(pairs),
-                           boxes=[_box(b if b.order > a.order else a) for a, b in pairs]))
+        ex = [
+            f"'{b.text}' drawn over '{a.text}'" if b.order > a.order else f"'{a.text}' drawn over '{b.text}'"
+            for a, b in pairs[:3]
+        ]
+        findings.append(
+            _f(
+                "forensics.text_over_text",
+                "fail",
+                0.9,
+                f"{len(pairs)} place(s) where new text sits on top of existing text: " + "; ".join(ex),
+                count=len(pairs),
+                boxes=[_box(b if b.order > a.order else a) for a, b in pairs],
+            )
+        )
     else:
         findings.append(_f("forensics.text_over_text", "pass", 0.9, "No overlapping text"))
 
@@ -198,10 +247,17 @@ def text_layer(words: list[Word]) -> tuple[list[Finding], dict]:
         dominant, _ = fam.most_common(1)[0]
         off_font = [w for w in nums if w.font and font_family(w.font) != dominant]
     if off_font:
-        findings.append(_f("forensics.font_mismatch", "fail", 0.75,
-                           f"{len(off_font)} amount(s) use a different typeface than the rest: "
-                           + ", ".join(f"{w.text} ({w.font})" for w in off_font[:3]),
-                           count=len(off_font), boxes=[_box(w) for w in off_font]))
+        findings.append(
+            _f(
+                "forensics.font_mismatch",
+                "fail",
+                0.75,
+                f"{len(off_font)} amount(s) use a different typeface than the rest: "
+                + ", ".join(f"{w.text} ({w.font})" for w in off_font[:3]),
+                count=len(off_font),
+                boxes=[_box(w) for w in off_font],
+            )
+        )
     else:
         findings.append(_f("forensics.font_mismatch", "pass", 0.75, "All amounts share one typeface"))
 
@@ -209,10 +265,17 @@ def text_layer(words: list[Word]) -> tuple[list[Finding], dict]:
     sizes = Counter(round(w.size, 1) for w in nums if w.size)
     odd_size = [w for w in nums if w.size and sizes[round(w.size, 1)] == 1]
     if odd_size:
-        findings.append(_f("forensics.size_mismatch", "warn", 0.45,
-                           f"{len(odd_size)} amount(s) have a font size used nowhere else: "
-                           + ", ".join(f"{w.text} ({w.size}pt)" for w in odd_size[:3]),
-                           count=len(odd_size), boxes=[_box(w) for w in odd_size]))
+        findings.append(
+            _f(
+                "forensics.size_mismatch",
+                "warn",
+                0.45,
+                f"{len(odd_size)} amount(s) have a font size used nowhere else: "
+                + ", ".join(f"{w.text} ({w.size}pt)" for w in odd_size[:3]),
+                count=len(odd_size),
+                boxes=[_box(w) for w in odd_size],
+            )
+        )
     else:
         findings.append(_f("forensics.size_mismatch", "pass", 0.45, "Amount font sizes are consistent"))
 
@@ -226,14 +289,22 @@ def text_layer(words: list[Word]) -> tuple[list[Finding], dict]:
     centers = [median(c) for c in cols if len(c) >= 3]
     misaligned = []
     for w in nums:
-        near = [c for c in centers if abs(w.x1 - c) <= 8]
+        # within 5pt counts as the same column; summary boxes set slightly apart are their own layout
+        near = [c for c in centers if abs(w.x1 - c) <= 5]
         if near and min(abs(w.x1 - c) for c in near) > 1.0:
             misaligned.append(w)
     if misaligned:
-        findings.append(_f("forensics.misaligned_amounts", "fail", 0.6,
-                           f"{len(misaligned)} amount(s) are slightly off their column's alignment: "
-                           + ", ".join(w.text for w in misaligned[:3]), count=len(misaligned),
-                           boxes=[_box(w) for w in misaligned]))
+        findings.append(
+            _f(
+                "forensics.misaligned_amounts",
+                "fail",
+                0.6,
+                f"{len(misaligned)} amount(s) are slightly off their column's alignment: "
+                + ", ".join(w.text for w in misaligned[:3]),
+                count=len(misaligned),
+                boxes=[_box(w) for w in misaligned],
+            )
+        )
     else:
         findings.append(_f("forensics.misaligned_amounts", "pass", 0.6, "Amounts align to columns"))
 
@@ -254,9 +325,8 @@ def error_level_analysis(image, words: list[Word], qualities=(70, 80, 90)) -> tu
     for q in qualities:
         buf = io.BytesIO()
         rgb.save(buf, "JPEG", quality=q)
-        ela = np.asarray(ImageChops.difference(rgb, Image.open(io.BytesIO(buf.getvalue()))).convert("L"),
-                         dtype=float)
-        levels = [(w, float(ela[int(w.top):int(w.bottom) + 1, int(w.x0):int(w.x1) + 1].mean())) for w in nums]
+        ela = np.asarray(ImageChops.difference(rgb, Image.open(io.BytesIO(buf.getvalue()))).convert("L"), dtype=float)
+        levels = [(w, float(ela[int(w.top) : int(w.bottom) + 1, int(w.x0) : int(w.x1) + 1].mean())) for w in nums]
         vals = np.array([v for _, v in levels])
         med = float(np.median(vals))
         mad = float(np.median(np.abs(vals - med))) or 1e-6
@@ -266,9 +336,16 @@ def error_level_analysis(image, words: list[Word], qualities=(70, 80, 90)) -> tu
                 flagged[w.text] = max(flagged.get(w.text, 0), round(z, 1))
     metrics = {"ela_outliers": len(flagged)}
     if flagged:
-        return [_f("forensics.ela", "warn", 0.3,
-                   f"{len(flagged)} amount(s) show a different compression history than the rest of "
-                   "the page: " + ", ".join(list(flagged)[:3]), zscores=flagged)], metrics
+        return [
+            _f(
+                "forensics.ela",
+                "warn",
+                0.3,
+                f"{len(flagged)} amount(s) show a different compression history than the rest of "
+                "the page: " + ", ".join(list(flagged)[:3]),
+                zscores=flagged,
+            )
+        ], metrics
     return [_f("forensics.ela", "pass", 0.3, "Compression is uniform across amounts")], metrics
 
 
@@ -285,23 +362,43 @@ def run_forensics(path: str | Path, words: list[Word], method: str) -> tuple[lis
             ch = diff["changes"]
             metrics["revision_changed_amounts"] = len(ch)
             if ch:
-                pairs = list(dict.fromkeys(
-                    f"{c['before']} became {c['after']}" if c["before"] and c["after"]
-                    else f"{c['after']} was added" if c["after"] else f"{c['before']} was removed"
-                    for c in ch))
-                findings.append(_f("forensics.revision_diff", "fail", 0.95,
-                                   "An earlier version saved inside this file shows different amounts: "
-                                   + "; ".join(pairs[:4]), changes=ch,
-                                   boxes=[c["box"] for c in ch if c.get("box")]))
+                pairs = list(
+                    dict.fromkeys(
+                        f"{c['before']} became {c['after']}"
+                        if c["before"] and c["after"]
+                        else f"{c['after']} was added"
+                        if c["after"]
+                        else f"{c['before']} was removed"
+                        for c in ch
+                    )
+                )
+                findings.append(
+                    _f(
+                        "forensics.revision_diff",
+                        "fail",
+                        0.95,
+                        "An earlier version saved inside this file shows different amounts: " + "; ".join(pairs[:4]),
+                        changes=ch,
+                        boxes=[c["box"] for c in ch if c.get("box")],
+                    )
+                )
             else:
-                findings.append(_f("forensics.revision_diff", "pass", 0.95,
-                                   "Earlier saved version shows the same amounts (re-save only)"))
+                findings.append(
+                    _f(
+                        "forensics.revision_diff",
+                        "pass",
+                        0.95,
+                        "Earlier saved version shows the same amounts (re-save only)",
+                    )
+                )
                 # content unchanged, so the re-save is harmless
-                for f in findings:
-                    if f.check_id in ("forensics.incremental_updates", "forensics.modified_after_creation") \
-                            and f.status == "warn":
-                        f.status = "pass"
-                        f.message += " - content unchanged from the earlier version"
+                for finding in findings:
+                    if (
+                        finding.check_id in ("forensics.incremental_updates", "forensics.modified_after_creation")
+                        and finding.status == "warn"
+                    ):
+                        finding.status = "pass"
+                        finding.message += " - content unchanged from the earlier version"
         if method == "text-layer":
             f, m = text_layer(words)
             findings += f
@@ -312,18 +409,33 @@ def run_forensics(path: str | Path, words: list[Word], method: str) -> tuple[lis
             overlapped = {w.text for pair in overlapping_pairs(words) for w in pair}
             strong = [b for b in boxes if overlapped & set(b["covered_text"])]
             if strong:
-                findings.append(_f("forensics.white_box_cover", "fail", 0.7,
-                                   f"{len(strong)} white box(es) hide text that was retyped on top, "
-                                   f"covering {', '.join(strong[0]['covered_text'])}", covers=strong[:3],
-                                   boxes=[b["box"] for b in strong]))
+                findings.append(
+                    _f(
+                        "forensics.white_box_cover",
+                        "fail",
+                        0.7,
+                        f"{len(strong)} white box(es) hide text that was retyped on top, "
+                        f"covering {', '.join(strong[0]['covered_text'])}",
+                        covers=strong[:3],
+                        boxes=[b["box"] for b in strong],
+                    )
+                )
             elif boxes:
-                findings.append(_f("forensics.white_box_cover", "warn", 0.2,
-                                   f"{len(boxes)} small white box(es) behind text", covers=boxes[:3],
-                                   boxes=[b["box"] for b in boxes]))
+                findings.append(
+                    _f(
+                        "forensics.white_box_cover",
+                        "warn",
+                        0.2,
+                        f"{len(boxes)} small white box(es) behind text",
+                        covers=boxes[:3],
+                        boxes=[b["box"] for b in boxes],
+                    )
+                )
             else:
                 findings.append(_f("forensics.white_box_cover", "pass", 0.7, "No covering boxes"))
     else:
         from PIL import Image
+
         f, m = error_level_analysis(Image.open(path), words)
         findings += f
         metrics.update(m)

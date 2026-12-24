@@ -1,0 +1,6 @@
+# Development tools, pinned so CI matches local runs
+-r requirements.txt
+ruff==0.17.8
+mypy==2.5.0
+pandas-stubs==3.1.2.261202
+types-reportlab==5.1.0.20261204

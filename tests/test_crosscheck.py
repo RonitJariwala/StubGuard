@@ -8,9 +8,14 @@ from synth.payroll import random_profile, simulate
 
 
 def stub_from(d, name=None):
-    return PayStub(employee=name or d.profile.employee, ein=d.profile.ein, pay_frequency=d.profile.frequency,
-                   pay_date=d.pay_date, gross=LineItem("Gross", d.gross.current, d.gross.ytd),
-                   net=LineItem("Net", d.net.current, d.net.ytd))
+    return PayStub(
+        employee=name or d.profile.employee,
+        ein=d.profile.ein,
+        pay_frequency=d.profile.frequency,
+        pay_date=d.pay_date,
+        gross=LineItem("Gross", d.gross.current, d.gross.ytd),
+        net=LineItem("Net", d.net.current, d.net.ytd),
+    )
 
 
 def pair(seed, k=6):
@@ -51,7 +56,7 @@ def test_ytd_patched_by_the_delta_is_consistent():
 
 def test_gap_between_stubs_only_checks_ytd_did_not_shrink():
     a, _ = pair(5, k=4)
-    _, c = pair(5, k=7)                       # two paychecks missing in between
+    _, c = pair(5, k=7)  # two paychecks missing in between
     assert consecutive_stubs([("a", stub_from(a)), ("c", stub_from(c))]) == []
 
 
@@ -75,14 +80,18 @@ def test_api_blames_the_unconfirmed_document():
     from fastapi.testclient import TestClient
 
     import app
+
     client = TestClient(app.app)
     names = ["case_pay_stub.pdf", "case_bank_statement_deposit_removed.pdf"]
     for use_registry, severity, blamed in (("true", "high", names[1:]), ("false", "review", names)):
-        ids = [client.post("/api/analyze", data={"sample": n, "use_registry": use_registry}).json()["id"]
-               for n in names]
+        ids = [
+            client.post("/api/analyze", data={"sample": n, "use_registry": use_registry}).json()["id"] for n in names
+        ]
         fail = [r for r in client.post("/api/crosscheck", json={"ids": ids}).json() if r["status"] == "fail"]
         assert fail[0]["severity"] == severity and fail[0]["documents"] == blamed
-    ids = [client.post("/api/analyze", data={"sample": n}).json()["id"]
-           for n in ("pair_earlier_pay_stub.pdf", "pair_later_pay_stub_raised.pdf")]
+    ids = [
+        client.post("/api/analyze", data={"sample": n}).json()["id"]
+        for n in ("pair_earlier_pay_stub.pdf", "pair_later_pay_stub_raised.pdf")
+    ]
     res = client.post("/api/crosscheck", json={"ids": ids}).json()
     assert res[0]["check"] == "ytd_chain" and res[0]["status"] == "fail"

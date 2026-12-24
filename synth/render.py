@@ -1,4 +1,5 @@
 """Three pay stub layouts. Records where each amount is drawn."""
+
 from __future__ import annotations
 
 import io
@@ -15,8 +16,8 @@ W, H = letter
 
 @dataclass
 class Pos:
-    x: float          # right edge if right-aligned
-    y: float          # baseline, PDF coords
+    x: float  # right edge if right-aligned
+    y: float  # baseline, PDF coords
     font: str
     size: float
     text: str
@@ -63,25 +64,39 @@ EARN_LABEL = {
     "C": {"regular": "REGULAR", "overtime": "OVERTIME", "salary": "SALARY", "bonus": "BONUS"},
 }
 DED_LABEL = {
-    "A": {"fit": "Federal Income Tax", "ss": "Social Security", "medicare": "Medicare",
-          "sit": "State Income Tax", "k401": "401(k)", "health": "Health Insurance"},
-    "B": {"fit": "Fed Withholding", "ss": "OASDI", "medicare": "Medicare", "sit": "State Tax",
-          "k401": "401(k)", "health": "Medical"},
-    "C": {"fit": "FIT", "ss": "FICA-SS", "medicare": "FICA-MED", "sit": "SIT", "k401": "401K",
-          "health": "HEALTH INS"},
+    "A": {
+        "fit": "Federal Income Tax",
+        "ss": "Social Security",
+        "medicare": "Medicare",
+        "sit": "State Income Tax",
+        "k401": "401(k)",
+        "health": "Health Insurance",
+    },
+    "B": {
+        "fit": "Fed Withholding",
+        "ss": "OASDI",
+        "medicare": "Medicare",
+        "sit": "State Tax",
+        "k401": "401(k)",
+        "health": "Medical",
+    },
+    "C": {"fit": "FIT", "ss": "FICA-SS", "medicare": "FICA-MED", "sit": "SIT", "k401": "401K", "health": "HEALTH INS"},
 }
 SUMMARY_LABEL = {
     "A": ("Gross Pay", "Total Deductions", "Net Pay"),
     "B": ("Gross Earnings", "Total Deductions", "Take Home Pay"),
     "C": ("TOTAL GROSS", "TOTAL DEDUCTIONS", "NET PAY"),
 }
-FONTS = {"A": ("Helvetica", "Helvetica-Bold"), "B": ("Times-Roman", "Times-Bold"),
-         "C": ("Courier", "Courier-Bold")}
+FONTS = {"A": ("Helvetica", "Helvetica-Bold"), "B": ("Times-Roman", "Times-Bold"), "C": ("Courier", "Courier-Bold")}
 # column right edges: rate, hours, current, ytd
 COLS = {"A": (300, 370, 470, 572), "B": (250, 320, 430, 540), "C": (330, 390, 480, 570)}
 
 
 def render(d: StubData, tpl: str, overrides: dict | None = None) -> tuple[bytes, dict[str, Pos]]:
+    if tpl in ("D", "E"):
+        from .layouts import RENDERERS
+
+        return RENDERERS[tpl](d, overrides)
     pg = Page(overrides)
     c = pg.c
     reg, bold = FONTS[tpl]
@@ -182,9 +197,11 @@ def render(d: StubData, tpl: str, overrides: dict | None = None) -> tuple[bytes,
     pg.text(cx, y, money(d.net.current), bold, nsize, "right", key="net:current")
     pg.text(yx, y, money(d.net.ytd), bold, nsize, "right", key="net:ytd")
 
-    foot = {"A": "This statement is for your records. Direct payroll questions to your employer.",
-            "B": "Retain this statement for your records.",
-            "C": "*** NON-NEGOTIABLE *** KEEP FOR YOUR RECORDS"}[tpl]
+    foot = {
+        "A": "This statement is for your records. Direct payroll questions to your employer.",
+        "B": "Retain this statement for your records.",
+        "C": "*** NON-NEGOTIABLE *** KEEP FOR YOUR RECORDS",
+    }[tpl]
     pg.text(40, 60, foot, reg, 7.5)
     return pg.finish()
 

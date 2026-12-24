@@ -2,6 +2,7 @@
 
 Usage: python scripts/red_team.py --n 30
 """
+
 from __future__ import annotations
 
 import argparse
@@ -16,20 +17,29 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from reportlab.lib.pagesizes import letter  # noqa: E402
-from reportlab.lib.utils import ImageReader  # noqa: E402
-from reportlab.pdfgen import canvas  # noqa: E402
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas
 
-from stubguard.analyze import analyze_file  # noqa: E402
-from stubguard.crosscheck import consecutive_stubs  # noqa: E402
-from stubguard.verify import Registry  # noqa: E402
-from synth.forge import (BROWSER, EDITORS, PAYROLL_PRODUCER, _sim_in_range, build_overlay,  # noqa: E402
-                         forge_overlay_net, incremental_resave, set_meta, truth)
+from stubguard.analyze import analyze_file
+from stubguard.crosscheck import consecutive_stubs
+from stubguard.verify import Registry
+from synth.forge import (
+    BROWSER,
+    EDITORS,
+    PAYROLL_PRODUCER,
+    _sim_in_range,
+    build_overlay,
+    forge_overlay_net,
+    incremental_resave,
+    set_meta,
+    truth,
+)
 
 MATCHED = random.Random(0)
-MATCHED.random = lambda: 0.0          # build_overlay then keeps alignment and size exact
-from synth.payroll import random_profile, schedule, simulate  # noqa: E402
-from synth.render import render  # noqa: E402
+MATCHED.random = lambda: 0.0  # build_overlay then keeps alignment and size exact
+from synth.payroll import random_profile, schedule, simulate
+from synth.render import render
 
 MAX = date(2026, 12, 16)
 
@@ -65,7 +75,7 @@ def attack_recompute_all(rng):
 
 def attack_fix_taxes_keep_ytd(rng, mult):
     real, fake = real_and_fake(rng, mult)
-    for ln_f, ln_r in zip(fake.earnings + fake.deductions, real.earnings + real.deductions):
+    for ln_f, ln_r in zip(fake.earnings + fake.deductions, real.earnings + real.deductions, strict=False):
         ln_f.ytd = ln_r.ytd
     for k in ("gross", "total_ded", "net"):
         getattr(fake, k).ytd = getattr(real, k).ytd
@@ -74,9 +84,9 @@ def attack_fix_taxes_keep_ytd(rng, mult):
 
 def attack_fix_taxes_and_ytd(rng):
     real, fake = real_and_fake(rng, rng.uniform(0.5, 0.75))
-    pairs = list(zip(fake.earnings + fake.deductions, real.earnings + real.deductions))
+    pairs = list(zip(fake.earnings + fake.deductions, real.earnings + real.deductions, strict=False))
     pairs += [(getattr(fake, k), getattr(real, k)) for k in ("gross", "total_ded", "net")]
-    for f, r in pairs:                                   # YTD = real YTD + this period's change
+    for f, r in pairs:  # YTD = real YTD + this period's change
         f.ytd = round(r.ytd + f.current - r.current, 2)
     return finish(fake, rng), truth(real)
 
@@ -102,6 +112,7 @@ def attack_strip_metadata(rng):
 def attack_rasterize(rng):
     """Edit, then turn the PDF into a picture so no text layer is left to inspect."""
     import pypdfium2 as pdfium
+
     pdf, meta = forge_overlay_net(rng, 2026, MAX)
     img = pdfium.PdfDocument(pdf)[0].render(scale=200 / 72).to_pil().convert("RGB")
     buf = io.BytesIO()
@@ -143,7 +154,7 @@ def main(argv=None):
                 alone += r.risk_score >= a.threshold
                 verified += analyze_file(p, registry=Registry.from_truths([t])).risk_score >= a.threshold
                 prev = real_and_fake.prev
-                if prev is not None:                 # the genuine stub before it, already on file
+                if prev is not None:  # the genuine stub before it, already on file
                     tried += 1
                     q = Path(tmp) / f"p{i}.pdf"
                     q.write_bytes(finish(prev, random.Random(i)))
@@ -151,8 +162,10 @@ def main(argv=None):
                     paired += r.risk_score >= a.threshold or any(c["status"] == "fail" for c in chain)
             with_prev = f"{paired / tried:6.0%}" if tried else "     -"
             rows.append((name, alone / a.n, paired / tried if tried else None, verified / a.n))
-            print(f"{name:42} document only {alone / a.n:6.0%}   with previous stub {with_prev}   "
-                  f"with employer records {verified / a.n:6.0%}")
+            print(
+                f"{name:42} document only {alone / a.n:6.0%}   with previous stub {with_prev}   "
+                f"with employer records {verified / a.n:6.0%}"
+            )
     return rows
 
 

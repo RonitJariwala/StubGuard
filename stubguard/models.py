@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import date
-from typing import Optional
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .bank import BankStatement
 
 
 @dataclass
 class Word:
     """A word with its position and font."""
+
     text: str
     x0: float
     top: float
@@ -15,8 +19,8 @@ class Word:
     bottom: float
     font: str = ""
     size: float = 0.0
-    order: int = 0          # stream order, later = on top
-    conf: float = 100.0     # OCR confidence; 100 for native text
+    order: int = 0  # stream order, later = on top
+    conf: float = 100.0  # OCR confidence; 100 for native text
 
     @property
     def area(self) -> float:
@@ -26,29 +30,29 @@ class Word:
 @dataclass
 class LineItem:
     label: str
-    current: Optional[float] = None
-    ytd: Optional[float] = None
-    rate: Optional[float] = None
-    hours: Optional[float] = None
+    current: float | None = None
+    ytd: float | None = None
+    rate: float | None = None
+    hours: float | None = None
 
 
 @dataclass
 class PayStub:
-    employer: Optional[str] = None
-    ein: Optional[str] = None
-    employee: Optional[str] = None
-    employee_id: Optional[str] = None
-    work_state: Optional[str] = None
-    pay_frequency: Optional[str] = None      # weekly | biweekly | semimonthly | monthly
-    period_start: Optional[date] = None
-    period_end: Optional[date] = None
-    pay_date: Optional[date] = None
+    employer: str | None = None
+    ein: str | None = None
+    employee: str | None = None
+    employee_id: str | None = None
+    work_state: str | None = None
+    pay_frequency: str | None = None  # weekly | biweekly | semimonthly | monthly
+    period_start: date | None = None
+    period_end: date | None = None
+    pay_date: date | None = None
     earnings: list[LineItem] = field(default_factory=list)
     # fit, ss, medicare, sit, k401, health or other:<label>
     deductions: dict[str, LineItem] = field(default_factory=dict)
-    gross: Optional[LineItem] = None
-    total_deductions: Optional[LineItem] = None
-    net: Optional[LineItem] = None
+    gross: LineItem | None = None
+    total_deductions: LineItem | None = None
+    net: LineItem | None = None
     extraction_method: str = "text-layer"
 
     def pretax_current(self) -> float:
@@ -65,9 +69,9 @@ class PayStub:
 @dataclass
 class Finding:
     check_id: str
-    category: str        # math, statutory, ytd, dates, identity, forensics, ml
-    status: str          # fail | warn | pass | skip
-    weight: float        # how strongly a failure suggests tampering
+    category: str  # math, statutory, ytd, dates, identity, forensics, ml
+    status: str  # fail | warn | pass | skip
+    weight: float  # how strongly a failure suggests tampering
     message: str
     detail: dict = field(default_factory=dict)
 
@@ -75,12 +79,12 @@ class Finding:
 @dataclass
 class Report:
     file: str
-    risk_score: int                  # 0..100
-    risk_band: str                   # low | review | high
+    risk_score: int  # 0..100
+    risk_band: str  # low | review | high
     findings: list[Finding]
-    stub: PayStub
+    stub: PayStub | BankStatement
     heuristic_score: float
-    ml_probability: Optional[float]
+    ml_probability: float | None
     metrics: dict = field(default_factory=dict)
 
     @property

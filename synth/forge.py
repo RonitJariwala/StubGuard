@@ -1,4 +1,5 @@
 """Forgery simulator and genuine variants for the synthetic dataset."""
+
 from __future__ import annotations
 
 import copy
@@ -19,23 +20,43 @@ from .payroll import Line, Profile, StubData, random_profile, schedule, simulate
 from .render import Pos, money, render, text_width
 
 SUBJECT = "Synthetic sample - StubGuard research dataset - not a real document"
-PAYROLL_PRODUCER = {"A": "PayrollPro Engine 4.2", "B": "Ledgerline Payroll 11.0",
-                    "C": "ClearPay Reports 2.7"}
-BROWSER = [("Skia/PDF m131", "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0"),
-           ("Skia/PDF m128", "Mozilla/5.0 (Macintosh) Chrome/128.0"),
-           ("macOS Version 15.1 Quartz PDFContext", "Safari")]
-EDITORS = ["Adobe Acrobat Pro 24.4", "iLovePDF", "Smallpdf", "Sejda PDF Desktop", "PDFescape",
-           "Foxit PDF Editor 13.1", "DocHub", "PDF-XChange Editor 10"]
-AI_TOOL_PRODUCERS = [("Skia/PDF m131", "Mozilla/5.0 Chrome/131.0"), ("Microsoft® Word for Microsoft 365", ""),
-                     ("Canva", "Canva"), ("", ""), ("LibreOffice 24.8", "Writer")]
+TEMPLATES = "ABC"  # layouts used for training; D and E are held out for testing
+PAYROLL_PRODUCER = {
+    "D": "Paystream Payroll 3.4",
+    "E": "Ledger Systems 9.1",
+    "A": "PayrollPro Engine 4.2",
+    "B": "Ledgerline Payroll 11.0",
+    "C": "ClearPay Reports 2.7",
+}
+BROWSER = [
+    ("Skia/PDF m131", "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0"),
+    ("Skia/PDF m128", "Mozilla/5.0 (Macintosh) Chrome/128.0"),
+    ("macOS Version 15.1 Quartz PDFContext", "Safari"),
+]
+EDITORS = [
+    "Adobe Acrobat Pro 24.4",
+    "iLovePDF",
+    "Smallpdf",
+    "Sejda PDF Desktop",
+    "PDFescape",
+    "Foxit PDF Editor 13.1",
+    "DocHub",
+    "PDF-XChange Editor 10",
+]
+AI_TOOL_PRODUCERS = [
+    ("Skia/PDF m131", "Mozilla/5.0 Chrome/131.0"),
+    ("Microsoft® Word for Microsoft 365", ""),
+    ("Canva", "Canva"),
+    ("", ""),
+    ("LibreOffice 24.8", "Writer"),
+]
 
 
 def pdf_date(dt: datetime) -> str:
     return dt.strftime("D:%Y%m%d%H%M%S")
 
 
-def set_meta(pdf: bytes, producer: str, creator: str, created: datetime,
-             modified: datetime | None = None) -> bytes:
+def set_meta(pdf: bytes, producer: str, creator: str, created: datetime, modified: datetime | None = None) -> bytes:
     """Rewrite PDF metadata with a full save."""
     src = pikepdf.open(io.BytesIO(pdf))
     with src:
@@ -62,8 +83,7 @@ def strip_meta(pdf: bytes) -> bytes:
     return out.getvalue()
 
 
-def incremental_resave(pdf: bytes, producer: str, modified: datetime,
-                       overlay: bytes | None = None) -> bytes:
+def incremental_resave(pdf: bytes, producer: str, modified: datetime, overlay: bytes | None = None) -> bytes:
     """Append an incremental save, optionally stamping an overlay on page 1."""
     writer = PdfWriter(io.BytesIO(pdf), incremental=True)
     if overlay is not None:
@@ -97,8 +117,14 @@ def build_overlay(edits: list[tuple[Pos, str]], rng: random.Random, match_font: 
     """White box over each old value, new value typed on top."""
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=letter)
-    alt = {"Helvetica": "Times-Roman", "Times-Roman": "Helvetica", "Courier": "Helvetica",
-           "Helvetica-Bold": "Times-Bold", "Times-Bold": "Helvetica-Bold", "Courier-Bold": "Helvetica-Bold"}
+    alt = {
+        "Helvetica": "Times-Roman",
+        "Times-Roman": "Helvetica",
+        "Courier": "Helvetica",
+        "Helvetica-Bold": "Times-Bold",
+        "Times-Bold": "Helvetica-Bold",
+        "Courier-Bold": "Helvetica-Bold",
+    }
     misalign = 0.0 if rng.random() < 0.55 else rng.uniform(1.5, 4.5) * rng.choice([-1, 1])
     size_delta = 0.0 if rng.random() < 0.6 else rng.choice([-1.0, -0.5, 0.5, 1.0])
     for pos, new_text in edits:
@@ -126,14 +152,20 @@ def edit_factor(rng: random.Random) -> tuple[float, str]:
 
 def truth(d: StubData) -> dict:
     """What the employer's payroll system actually paid."""
-    return {"ein": d.profile.ein, "employer": d.profile.employer, "employee_id": d.profile.employee_id,
-            "pay_date": d.pay_date.isoformat(), "gross": d.gross.current, "net": d.net.current}
+    return {
+        "ein": d.profile.ein,
+        "employer": d.profile.employer,
+        "employee_id": d.profile.employee_id,
+        "pay_date": d.pay_date.isoformat(),
+        "gross": d.gross.current,
+        "net": d.net.current,
+    }
 
 
 def make_genuine(rng: random.Random, year: int, max_date) -> tuple[bytes, dict]:
     prof = random_profile(rng)
     d = _sim_in_range(prof, year, rng, max_date)
-    tpl = rng.choice("ABC")
+    tpl = rng.choice(TEMPLATES)
     pdf, _ = render(d, tpl)
     created = datetime.combine(d.pay_date, datetime.min.time()) - timedelta(hours=rng.randint(10, 60))
     roll = rng.random()
@@ -146,7 +178,7 @@ def make_genuine(rng: random.Random, year: int, max_date) -> tuple[bytes, dict]:
         printed = created + timedelta(days=rng.randint(1, 120))
         pdf = set_meta(pdf, prod, cre, printed)
     elif roll < 0.90:
-        variant = "benign_resave"      # e.g. applicant merged/compressed it
+        variant = "benign_resave"  # e.g. applicant merged/compressed it
         pdf = set_meta(pdf, PAYROLL_PRODUCER[tpl], PAYROLL_PRODUCER[tpl], created)
         pdf = incremental_resave(pdf, rng.choice(EDITORS), created + timedelta(days=rng.randint(1, 90)))
     else:
@@ -167,7 +199,7 @@ def _sim_in_range(prof: Profile, year: int, rng, max_date, salary_override=None)
 def _base_for_edit(rng, year, max_date):
     prof = random_profile(rng)
     d = _sim_in_range(prof, year, rng, max_date)
-    tpl = rng.choice("ABC")
+    tpl = rng.choice(TEMPLATES)
     pdf, pos = render(d, tpl)
     created = datetime.combine(d.pay_date, datetime.min.time()) - timedelta(hours=rng.randint(10, 60))
     pdf = set_meta(pdf, PAYROLL_PRODUCER[tpl], PAYROLL_PRODUCER[tpl], created)
@@ -191,7 +223,7 @@ def forge_overlay_consistent(rng, year, max_date):
     edits = []
     e0 = d.earnings[0]
     new_e0 = round(e0.current * f, 2)
-    if e0.rate and rng.random() < 0.5:        # also fix hours so hours x rate matches
+    if e0.rate and rng.random() < 0.5:  # also fix hours so hours x rate matches
         new_hours = round(new_e0 / e0.rate * 4) / 4
         new_e0 = round(e0.rate * new_hours, 2)
         edits.append((pos["earn:0:hours"], f"{new_hours:.2f}"))
@@ -200,22 +232,21 @@ def forge_overlay_consistent(rng, year, max_date):
     new_gross = round(d.gross.current + delta, 2)
     edits.append((pos["gross:current"], money(new_gross)))
     edits.append((pos["net:current"], money(round(new_gross - d.total_ded.current, 2))))
-    if rng.random() < 0.4:                     # also bump the YTDs
+    if rng.random() < 0.4:  # also bump the YTDs
         edits.append((pos["gross:ytd"], money(round(d.gross.ytd + delta, 2))))
         edits.append((pos["net:ytd"], money(round(d.net.ytd + delta, 2))))
         edits.append((pos["earn:0:ytd"], money(round(e0.ytd + delta, 2))))
     overlay = build_overlay(edits, rng, match_font=rng.random() < 0.7)
     pdf = incremental_resave(pdf, rng.choice(EDITORS), created + timedelta(days=rng.randint(1, 60)), overlay)
-    return pdf, {"label": 1, "kind": "overlay_consistent", "template": tpl, "direction": direction,
-                 "truth": truth(d)}
+    return pdf, {"label": 1, "kind": "overlay_consistent", "template": tpl, "direction": direction, "truth": truth(d)}
 
 
 def forge_clean_edit(rng, year, max_date):
-    d, tpl, pdf, pos, created = _base_for_edit(rng, year, max_date)
+    d, tpl, pdf, _pos, created = _base_for_edit(rng, year, max_date)
     e = copy.deepcopy(d)
     f, direction = edit_factor(rng)
     keys = ["net:current"]
-    if rng.random() < 0.5:                 # change earnings + gross + net consistently
+    if rng.random() < 0.5:  # change earnings + gross + net consistently
         delta = round(e.earnings[0].current * (f - 1), 2)
         e.earnings[0].current = round(e.earnings[0].current + delta, 2)
         e.gross.current = round(e.gross.current + delta, 2)
@@ -224,21 +255,27 @@ def forge_clean_edit(rng, year, max_date):
     else:
         e.net.current = round(e.net.current * f, 2)
     sub = {"Helvetica": "Arial", "Times-Roman": "Helvetica", "Courier": "Helvetica"}
-    fam = {"A": "Helvetica", "B": "Times-Roman", "C": "Courier"}[tpl]
+    fam = {"A": "Helvetica", "B": "Times-Roman", "C": "Courier", "D": "Helvetica", "E": "Times-Roman"}[tpl]
     font = None if rng.random() < 0.55 else sub[fam] if fam != "Helvetica" else "Times-Roman"
     dx = 0.0 if rng.random() < 0.6 else rng.uniform(1.5, 4.0) * rng.choice([-1, 1])
     ds = 0.0 if rng.random() < 0.7 else rng.choice([-0.5, 0.5, 1.0])
-    edited, _ = render(e, tpl, {k: (font, dx, ds) for k in keys})
+    edited, _ = render(e, tpl, dict.fromkeys(keys, (font, dx, ds)))
     when = created + timedelta(days=rng.randint(1, 60))
     if rng.random() < 0.5:
         out = incremental_replace(pdf, edited, rng.choice(EDITORS), when)
         variant = "with_history"
-    else:                                   # "print to PDF" afterwards flattens history
+    else:  # "print to PDF" afterwards flattens history
         prod, cre = spoofable(rng, tpl, BROWSER, p_spoof=0.3)
         out = set_meta(edited, prod, cre, when)
         variant = "flattened"
-    return out, {"label": 1, "kind": "clean_edit", "variant": variant, "template": tpl,
-                 "direction": direction, "truth": truth(d)}
+    return out, {
+        "label": 1,
+        "kind": "clean_edit",
+        "variant": variant,
+        "template": tpl,
+        "direction": direction,
+        "truth": truth(d),
+    }
 
 
 def forge_regen_naive(rng, year, max_date):
@@ -256,8 +293,11 @@ def forge_regen_naive(rng, year, max_date):
     else:
         d.earnings = [Line("salary", gross, 0)]
     pct = lambda exact, lo, hi: exact if rng.random() < 0.4 else rng.uniform(lo, hi)
-    vals = {"fit": gross * rng.uniform(0.08, 0.2), "ss": gross * pct(C.SS_RATE, 0.045, 0.08),
-            "medicare": gross * pct(C.MEDICARE_RATE, 0.009, 0.025)}
+    vals = {
+        "fit": gross * rng.uniform(0.08, 0.2),
+        "ss": gross * pct(C.SS_RATE, 0.045, 0.08),
+        "medicare": gross * pct(C.MEDICARE_RATE, 0.009, 0.025),
+    }
     if prof.state not in C.NO_WAGE_TAX_STATES or rng.random() < 0.5:
         vals["sit"] = gross * rng.uniform(0.02, 0.06)
     if rng.random() < 0.4:
@@ -276,14 +316,14 @@ def forge_regen_naive(rng, year, max_date):
     d.gross = Line("gross", gross, round(gross * k, 2))
     d.total_ded = Line("total_ded", total, round(total * k, 2))
     d.net = Line("net", net, round(net * k, 2))
-    if rng.random() < 0.35:   # broken dates
+    if rng.random() < 0.35:  # broken dates
         start = d.period_start + timedelta(days=rng.randint(-5, 5))
         d.period_start = start
         d.period_end = start + timedelta(days=rng.choice([9, 12, 15, 20, 30]))
         d.pay_date = d.period_end + timedelta(days=rng.randint(0, 10))
     if rng.random() < 0.2:
         prof.ein = people.ein(rng, valid=False)
-    tpl = rng.choice("ABC")
+    tpl = rng.choice(TEMPLATES)
     pdf, _ = render(d, tpl)
     prod, cre = spoofable(rng, tpl, AI_TOOL_PRODUCERS, p_spoof=0.2)
     when = datetime.combine(d.pay_date, datetime.min.time()) + timedelta(days=rng.randint(1, 200))
@@ -298,7 +338,7 @@ def forge_regen_careful(rng, year, max_date):
     direction = "down" if rng.random() < 0.55 else "up"
     mult = rng.uniform(0.5, 0.75) if direction == "down" else rng.uniform(1.4, 2.0)
     state = rng.getstate()
-    real = _sim_in_range(copy.deepcopy(prof), year, rng, max_date)   # what was really paid
+    real = _sim_in_range(copy.deepcopy(prof), year, rng, max_date)  # what was really paid
     rng.setstate(state)
     d = _sim_in_range(prof, year, rng, max_date, salary_override=prof.annual_salary * mult)
     real_truth = truth(real)
@@ -313,13 +353,19 @@ def forge_regen_careful(rng, year, max_date):
     if rng.random() < 0.25:
         d.period_end = d.period_end + timedelta(days=rng.choice([-3, 2, 4]))
         tells.append("period_length")
-    tpl = rng.choice("ABC")
+    tpl = rng.choice(TEMPLATES)
     pdf, _ = render(d, tpl)
     prod, cre = spoofable(rng, tpl, AI_TOOL_PRODUCERS + BROWSER, p_spoof=0.5)
     when = datetime.combine(d.pay_date, datetime.min.time()) + timedelta(days=rng.randint(1, 200))
     pdf = set_meta(pdf, prod, cre, when)
-    return pdf, {"label": 1, "kind": "regen_careful", "template": tpl, "tells": "|".join(tells) or "none",
-                 "direction": direction, "truth": real_truth}
+    return pdf, {
+        "label": 1,
+        "kind": "regen_careful",
+        "template": tpl,
+        "tells": "|".join(tells) or "none",
+        "direction": direction,
+        "truth": real_truth,
+    }
 
 
 FORGERIES = {
